@@ -1,0 +1,11 @@
+# engine (engine/plate_engine.py, pico.py, devs.py) and the voice rig
+numpy>=1.24
+sounddevice>=0.4      # PortAudio: laptop audio out (speaker disc) and mic in (ear disc)
+pyserial>=3.5         # USB serial to the Pico (raw REPL)
+# voice model and code training (voice/)
+scipy>=1.10
+# simulations and figures (sim/knob_sim.py, switch_sim.py, spice/run_spice.py)
+matplotlib>=3.7
+# tests
+pytest>=7
+# also used, not from pip: node (sim/*.js checks), ngspice (optional, set NGSPICE), MicroPython on the Pico

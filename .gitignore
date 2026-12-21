@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# measured runs written by the engine (traces can be large)
+engine/runs/
+# outputs the sim checks and simulations regenerate
+sim/*.json
+sim/figs/
