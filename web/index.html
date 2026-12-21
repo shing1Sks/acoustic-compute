@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plate computer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="brand/brand.css">
+<style>
+  html, body { overflow: auto; }
+  main { max-width: 980px; margin: 0 auto; padding: 10vh 6vw 8vh; }
+  h1 { font: 400 clamp(48px, 6vw, 96px)/1 var(--serif); margin: 0 0 .3em; letter-spacing: -.02em; }
+  p.lede { color: var(--mist); max-width: 46ch; margin: 0 0 6vh; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+  a.card { display: grid; grid-template-columns: 9ch 1fr; gap: 2ch; align-items: baseline; padding: 20px 24px; color: var(--pearl); text-decoration: none; }
+  a.card:hover { border-color: rgba(233, 241, 243, .35); }
+  a.card b { font: italic 400 30px/1 var(--serif); color: var(--glow); }
+  a.card span { color: var(--mist); }
+  footer { margin-top: 6vh; color: var(--mute); font: 400 14px var(--mono); }
+</style>
+</head>
+<body>
+<canvas id="water" aria-hidden="true"></canvas><div class="veil"></div>
+<main>
+  <h1>Compute is everywhere</h1>
+  <p class="lede">An aluminium plate with 24 piezo discs, doing multiply-adds with its own echoes. Each page runs live when the plate engine is running, and otherwise plays back a recorded run.</p>
+  <ul>
+    <li><a class="card glass" href="multiply.html"><b>multiply</b><span>Times tables and a calculator (press C). a is how loud a click is, b is when it lands in the echo.</span></a></li>
+    <li><a class="card glass" href="render.html"><b>render</b><span>A small Doom-style arena. Every frame's camera rotation (cos and sin times coordinates) is summed in the metal.</span></a></li>
+    <li><a class="card glass" href="voice.html"><b>voice</b><span>Press a number and the plate says it: two passes through the metal, a tanh in between.</span></a></li>
+    <li><a class="card glass" href="live.html"><b>live</b><span>The raw measurements: the echo weights, y = H·x, what the knobs change, a × b as tones.</span></a></li>
+  </ul>
+  <footer>engine: python engine/plate_engine.py &nbsp;·&nbsp; 127.0.0.1:8795</footer>
+</main>
+<script type="module" src="brand/brand.js"></script>
+</body>
+</html>

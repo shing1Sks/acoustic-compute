@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The plate speaks</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="brand/brand.css">
+<style>
+  main { position:absolute; inset:0; padding:7vh 4.5vw 4vh; display:grid; grid-template-rows: auto 1fr; gap:4vh; }
+  #top { display:grid; grid-template-columns: 1fr auto; align-items:center; gap:4vw; }
+  #head { display:flex; align-items:baseline; gap:2.4vw; min-height:22vh; }
+  #digit { font:400 clamp(130px, 17vw, 380px)/.8 var(--serif); letter-spacing:-.03em; }
+  #word { font:italic 400 clamp(54px, 6.4vw, 140px)/1 var(--serif); letter-spacing:-.01em; min-width:4ch; }
+  #digit.dim { color:#24333b; }
+  #pad { display:grid; grid-template-columns:repeat(5, 1fr); gap:1.1vw; }
+  #pad button { font:300 clamp(24px, 2.7vw, 58px)/1 var(--mono); color:var(--pearl); background:var(--glass); backdrop-filter:blur(10px); border:1px solid var(--line); border-radius:16px; width:clamp(60px, 6.4vw, 134px); aspect-ratio:1; cursor:pointer; transition:background .25s, border-color .25s, color .25s, box-shadow .25s; }
+  #pad button:hover { border-color:rgba(233,241,243,.35); }
+  #pad button.on { color:var(--abyss); background:var(--glow); border-color:var(--glow); box-shadow:0 0 2.2em rgba(42,255,213,.45); }
+  #net { position:relative; min-height:0; }
+  #net canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  #status { position:absolute; left:0; top:0; font:400 clamp(26px, 2.5vw, 52px)/1.05 var(--serif); color:var(--pearl); }
+  #status.arrive { animation: arrive .7s cubic-bezier(.2, .8, .2, 1) both; }
+</style>
+</head>
+<body>
+<canvas id="water" aria-hidden="true"></canvas><div class="veil"></div>
+<main>
+  <section id="top">
+    <div id="head" aria-live="polite"><div id="digit" class="dim">7</div><div id="word"></div></div>
+    <div id="pad" role="group" aria-label="Choose a number for the plate to say"></div>
+  </section>
+  <section id="net"><div id="status">Press a number.</div><canvas id="cv" aria-label="A two-layer network: the code goes in, the plate is the first layer, tanh in between, the plate again is the second layer, and the sound comes out"></canvas></section>
+</main>
+<div id="mode"><b></b><span>recorded run</span></div>
+<script type="module" src="brand/brand.js"></script>
+<script src="voice.js"></script>
+</body>
+</html>

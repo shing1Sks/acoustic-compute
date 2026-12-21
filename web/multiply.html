@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The plate multiplies</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="brand/brand.css">
+<style>
+  main { position:absolute; inset:0; display:grid; grid-template-columns: 58% 42%; gap:4vw; padding:8vh 4.5vw 6vh; }
+  #left { display:flex; flex-direction:column; min-height:0; }
+  .kicker { display:flex; gap:1.2em; align-items:baseline; }
+  #eq { font:400 clamp(48px, 6.4vw, 140px)/1 var(--serif); letter-spacing:-.01em; margin:2vh 0 0; white-space:nowrap; }
+  #eq .a { color:var(--a); } #eq .b { color:var(--b); } #eq .x { color:var(--mute); margin:0 .14em; font-style:italic; }
+  #ansRow { display:flex; align-items:baseline; gap:1.8vw; margin-top:1.6vh; flex-wrap:wrap; }
+  #ans { font:300 clamp(60px, 7.8vw, 170px)/1 var(--mono); letter-spacing:-.05em; font-variant-numeric:tabular-nums; }
+  #exact { font:300 clamp(30px, 3.4vw, 72px)/1 var(--mono); color:var(--mist); letter-spacing:-.04em; white-space:nowrap; }
+  #exact b { color:var(--pearl); font-weight:300; }
+  #off { font:400 clamp(14px, 1.2vw, 24px) var(--mono); color:var(--mute); letter-spacing:0; margin-left:.6em; }
+  #steps { font:300 clamp(15px, 1.3vw, 27px)/1.85 var(--mono); margin:4vh 0 0; letter-spacing:-.01em; }
+  #steps .t { display:block; }
+  #steps .lab { color:var(--mute); display:inline-block; min-width:7.2em; }
+  #steps .ya { color:var(--a); } #steps .yb { color:var(--b); }
+  #trace { flex:1; min-height:0; width:100%; display:block; margin-top:3.5vh; }
+  #right { display:flex; flex-direction:column; min-height:0; }
+  #card { flex:1; min-height:0; padding:3.4vh 2.4vw; display:flex; flex-direction:column; }
+  #cardTitle { font:400 clamp(26px, 2.6vw, 54px)/1.05 var(--serif); margin:.8vh 0 3vh; }
+  #rows { flex:1; min-height:0; display:flex; flex-direction:column; justify-content:space-between; }
+  .row { display:grid; grid-template-columns: 1fr auto auto; gap:1.4vw; align-items:baseline; font:300 clamp(16px, 1.6vw, 34px)/1.15 var(--mono); font-variant-numeric:tabular-nums; color:var(--mute); }
+  .row .q { color:var(--mist); } .row .p { color:var(--mute); min-width:5.5ch; text-align:right; } .row .e { color:var(--mute); min-width:5ch; text-align:right; font-size:.72em; }
+  .row.done .q { color:var(--pearl); } .row.done .p { color:var(--glow); text-shadow:0 0 .4em rgba(42,255,213,.4); } .row.now .q { color:var(--pearl); }
+  #foot { margin-top:3vh; padding-top:2vh; border-top:1px solid var(--line); font:300 clamp(12px, .95vw, 19px)/1.5 var(--sans); color:var(--mute); }
+  #calc { display:none; margin-top:2vh; gap:1.2vw; align-items:center; }
+  body.calc #calc { display:flex; }
+  #calc input { box-sizing:border-box; width:6.2em; height:2.1em; font:300 clamp(22px, 2.2vw, 46px) var(--mono); color:var(--pearl); background:var(--glass); backdrop-filter:blur(10px); border:1px solid var(--line); border-radius:14px; padding:0 .5em; }
+  #calc input:focus { border-color:rgba(42,255,213,.6); outline:none; box-shadow:0 0 1.4em rgba(42,255,213,.15); }
+  #calc input#ia { color:var(--a); } #calc input#ib { color:var(--b); }
+  #calc span { font:italic 400 clamp(30px, 2.8vw, 58px)/1 var(--serif); color:var(--mute); }
+  #calc button { height:calc(2.1 * clamp(22px, 2.2vw, 46px)); font:400 clamp(15px, 1.25vw, 26px) var(--sans); color:var(--abyss); background:var(--glow); border:0; border-radius:14px; padding:0 1.2em; cursor:pointer; box-shadow:0 0 1.6em rgba(42,255,213,.25); }
+  #calc button:disabled { opacity:.5; cursor:wait; }
+  #hint { position:fixed; left:4vw; bottom:1.6vh; z-index:3; font:400 clamp(11px, .85vw, 16px) var(--mono); color:var(--mute); opacity:0; transition:opacity .4s; }
+  body.ui #hint { opacity:1; }
+  body:not(.ui):not(.calc) { cursor:none; }
+</style>
+</head>
+<body>
+<canvas id="water" aria-hidden="true"></canvas><div class="veil"></div>
+<main>
+  <section id="left" aria-live="polite">
+    <div class="kicker"><span class="step" id="kick">Times tables, on the plate</span></div>
+    <div id="calc"><input id="ia" inputmode="decimal" aria-label="First number" placeholder="37.5"><span>×</span><input id="ib" inputmode="decimal" aria-label="Second number" placeholder="−12.25"><button id="go">Multiply</button></div>
+    <div id="eq"><span class="a">8</span><span class="x">×</span><span class="b">7</span></div>
+    <div id="ansRow"><div id="ans" class="glowtext">·</div><div id="exact">≈ <b id="ex">56</b><span id="off"></span></div></div>
+    <div id="steps">
+      <span class="t" data-i="0"><span class="lab">scale</span><span id="s0"></span></span>
+      <span class="t" data-i="1"><span class="lab">the plate</span><span id="s1"></span></span>
+      <span class="t sum" data-i="2"><span class="lab">scale back</span><span id="s2"></span></span>
+    </div>
+    <canvas id="trace" aria-label="The ear's recording around the moment the plate's answer is read, with the two clicks marked"></canvas>
+  </section>
+  <section id="right">
+    <div id="card" class="glass">
+      <span class="step" id="cardStep">Table of 8</span>
+      <div id="cardTitle">8 × 1 … 8 × 10</div>
+      <div id="rows"></div>
+      <div id="foot">a: any value from −1 to 1, how loud the click is.<br>b: any value from −1.39 to 1.66 (to ±0.005), two points of the echo.<br>Bigger numbers: a power of two in, the same power back out.</div>
+    </div>
+  </section>
+</main>
+<div id="mode"><b></b><span>recorded run</span></div>
+<div id="hint">C: calculator. T: times tables. Space: pause. F: full screen.</div>
+<script type="module" src="brand/brand.js"></script>
+<script src="multiply.js"></script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The plate computes</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap" rel="stylesheet">
+<style>
+  :root { --ground:#121a20; --ground2:#0c1216; --text:#eef2f4; --dim:#7f909b; --amber:#ffb547; --ice:#5cc8ff; --red:#ff5442; --violet:#b48cff; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; color:var(--text); font-family:Archivo, system-ui, sans-serif; }
+  body { background: radial-gradient(90% 80% at 28% 50%, #1b262e 0%, var(--ground) 45%, var(--ground2) 100%); }
+  main { position:absolute; inset:0 0 13vh 0; display:grid; grid-template-columns: 50% 50%; align-items:center; }
+  #plateWrap { height:100%; display:flex; align-items:center; justify-content:center; padding:4vh 1vw 0 3vw; }
+  #plate { height:min(80vh, 46vw); aspect-ratio:1; display:block; }
+  #act { padding:4vh 4vw 0 2vw; display:flex; flex-direction:column; justify-content:center; height:100%; }
+  #say { font-size:clamp(30px, 3.9vw, 84px); line-height:1.02; font-weight:800; font-stretch:115%; letter-spacing:-.01em; margin:0; min-height:2.04em; display:flex; align-items:flex-end; }
+  #big { font-size:clamp(64px, 9.6vw, 210px); line-height:.95; font-weight:900; font-stretch:125%; letter-spacing:-.035em; margin:2.2vh 0 0; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #big.wait { color:var(--dim); font-weight:600; font-stretch:100%; font-size:clamp(40px, 5vw, 110px); letter-spacing:0; }
+  #cap { font-size:clamp(17px, 1.8vw, 38px); line-height:1.2; font-weight:600; color:var(--dim); margin:1.4vh 0 3vh; min-height:1.2em; }
+  #chart { width:100%; height:19vh; display:block; }
+  #steps { position:absolute; left:3vw; right:4vw; bottom:4.5vh; display:grid; grid-template-columns:repeat(5, 1fr); gap:1.6vw; }
+  .st { font-size:clamp(15px, 1.5vw, 32px); font-weight:700; font-stretch:112%; color:#4a5a65; padding-top:1.3vh; border-top:.6vh solid #26323a; transition:color .5s, border-color .5s; }
+  .st.on { color:var(--text); border-color:var(--ice); }
+  .st.done { color:#9aa9b3; border-color:#6f808b; }
+  #mode { position:absolute; right:4vw; top:3.4vh; font-size:clamp(12px, 1vw, 20px); font-weight:600; display:flex; align-items:center; gap:.6em; color:var(--dim); }
+  #mode b { width:.75em; height:.75em; border-radius:50%; background:#4a5a65; display:inline-block; }
+  #mode.live b { background:var(--ice); box-shadow:0 0 .8em var(--ice); }
+  #ui { position:absolute; left:3vw; top:3vh; display:flex; gap:8px; flex-wrap:wrap; opacity:0; transition:opacity .4s; z-index:2; }
+  body.ui #ui, #ui:focus-within { opacity:1; }
+  #ui button { font:600 14px Archivo, sans-serif; color:var(--text); background:rgba(255,255,255,.06); border:1.5px solid rgba(255,255,255,.22); border-radius:999px; padding:8px 14px; cursor:pointer; }
+  #ui button:hover { background:rgba(255,255,255,.14); }
+  #ui button:focus-visible { outline:3px solid var(--ice); outline-offset:2px; }
+  #ui button.go { background:var(--text); color:var(--ground); border-color:var(--text); }
+  body:not(.ui) { cursor:none; }
+  @media (max-width: 800px) { main { grid-template-columns:1fr; grid-template-rows:auto 1fr; } #plate { height:42vh; } #chart { height:14vh; } }
+</style>
+</head>
+<body>
+<main>
+  <div id="plateWrap"><canvas id="plate" role="img" aria-label="The plate from above: 24 discs, sound spreading from the input disc"></canvas></div>
+  <section id="act" aria-live="polite">
+    <h1 id="say">The metal computes.</h1>
+    <p id="big" class="wait">ready</p>
+    <p id="cap">Space runs the tour</p>
+    <canvas id="chart" aria-hidden="true"></canvas>
+  </section>
+</main>
+<div id="steps"></div>
+<div id="mode"><b></b><span>recorded run</span></div>
+<div id="ui">
+  <button class="go" data-act="tour">Run the tour</button>
+  <button data-act="0">Echo</button><button data-act="1">Add</button><button data-act="2">Steer</button><button data-act="3">Multiply</button><button data-act="4">Reach</button>
+  <button data-act="full">Full screen</button>
+</div>
+<script src="live.js"></script>
+</body>
+</html>
