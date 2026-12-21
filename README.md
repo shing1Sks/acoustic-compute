@@ -1,0 +1,173 @@
+# Plate computer
+
+*Compute is everywhere* (formerly "Everything is compute") · [compute.shing.in](https://compute.shing.in)
+
+This is a 30 × 30 cm aluminium sheet with 24 piezo discs glued to it. One disc is driven as a speaker from a
+laptop's headphone output, and another is read as an "ear" through the laptop's mic input. A Raspberry Pi Pico
+flips 74HC4066 analog switches that choose which discs are in the circuit. The laptop plays a click, the
+echoes ring through the metal, and the ear is read at one exact instant. That one reading is a weighted sum,
+added up by the plate. With it the plate multiplies two numbers, does small matrix-vector products, runs
+the camera maths of a tiny Doom-style game every frame, and speaks the digits one to ten through a two-pass
+network. It is slow and a few percent off, but the sums really happen in the metal. Everything below was
+measured on one build.
+
+![The game, rendered with the plate doing the camera rotation every frame](docs/media/game.gif)
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  subgraph Laptop
+    E["engine<br/>plate_engine.py"]
+    W["pages<br/>web/*.html"]
+  end
+  E -- "audio out, left channel<br/>(clicks)" --> S(("speaker disc"))
+  S --> P["aluminium plate<br/>24 piezo discs"]
+  P --> R(("ear disc"))
+  R -- "front-panel mic in" --> E
+  E -- "USB serial" --> PI["Raspberry Pi Pico"]
+  PI -- "24 GPIO" --> K["74HC4066 knobs<br/>(breadboards)"]
+  K -- "choose which discs<br/>are in the path" --> P
+  W <-- "HTTP 127.0.0.1:8795" --> E
+```
+
+There is a short explanation in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): timing multiply, the ++−− sign
+pattern and calibrate-once.
+
+## What it can do (measured)
+
+**a × b (the multiply page, `POST /mul`).** a sets how loud a click is. b sets where the click lands in the
+echo, using two echo taps that add up to b. The answer is 12 readings averaged. In the recorded run shipped
+here (30 products):
+
+| product | plate | off by |
+|---|---|---|
+| 7 × 8 | 55.48 | 0.9% |
+| 12 × 12 | 144.37 | 0.3% |
+| 13 × 10 | 131.65 | 1.3% |
+| 3.14 × 2.71 | 8.49 | 0.3% |
+| 6.02 × 2 | 12.02 | 0.2% |
+| 9 × 9 | 85.35 | 5.4% |
+
+- Across the times-table products, the median error is 1.6% and the worst is 5.8%.
+- In scaled units (−1..1), every product lands within 0.026 of exact, and the median miss is 0.0096.
+- The error is absolute, not relative. A product that is tiny after scaling (100 × 0.01) comes out badly,
+  at 1.66 instead of 1.
+- In live calculator sessions the owner saw, for example, 12.6 × 13.6 → 173.49 (1.2% off), 99 × 99 → 9769
+  (0.3%), 3.14 × 2.71 → 8.65 (1.7%) and 8 × 7 → 55.81. Those runs weren't logged to a file.
+
+**What b can be (`POST /range`).** The plate offers 8,256 reachable weights, from −1.40 to +1.65. The largest
+gap between neighbours is 0.0085 and the median gap is 0.0002. One single-shot reading has a noise of about
+0.018 of full scale.
+
+**The game (`render.html`, `POST /frame`).** The camera rotation, `x·cos t − z·sin t` and
+`x·sin t + z·cos t`, is computed by the plate for 20–44 sums every frame. The laptop subtracts the player's
+position, does the perspective divide and draws the pixels.
+
+- In the recorded run: 154 frames in 75 s (about 2 fps), with a median frame error of 6.3% and 90% of frames
+  under 8.6%.
+- The 21 Dec runs in `engine/DESIGN.md` reported 2.5–4 fps and a median error of 4.9–6%.
+- About 1% of frames are hit by a sound-card dropout. The sync click catches these, and the page holds the
+  last good value.
+
+**Voice (`voice.html`, engine op `say`).** Each digit is computed in two passes through the plate.
+
+- **Pass 1:** the code, as clicks, goes through the metal to the ear disc.
+- **Between the passes:** the laptop applies a tanh, one number at a time.
+- **Pass 2:** the result goes back through the metal and out into the air.
+
+How well pass 1 on the real plate matches the twin's prediction:
+
+- 0.91–0.97 in the recorded one-to-ten run;
+- 0.91–0.98 across the four full one-to-ten runs in the logs.
+
+The words are recognisable by ear, but thin. The plate radiates almost nothing below 1.5 kHz. See
+[voice/NOTES.md](voice/NOTES.md).
+
+**The plate itself** (capability sheet, 21 Dec):
+
+- One click rings for about 8.5 ms, which gives about 400 independent echo weights per path.
+- 48 random patterns of the 18 plain knobs steer those weights in about 7 independent directions above the
+  noise.
+- Repeating the same click 14 times over 4.5 minutes showed no measurable drift beyond the 3–4% run-to-run
+  noise.
+
+| multiply | voice |
+|---|---|
+| ![multiply](docs/media/multiply.gif) | [voice.mp4](docs/media/voice.mp4) (with sound) |
+
+Full clips: [game.mp4](docs/media/game.mp4) · [multiply.mp4](docs/media/multiply.mp4) ·
+[voice.mp4](docs/media/voice.mp4).
+
+## The build
+
+| | | |
+|---|---|---|
+| ![bare sheet with discs](docs/media/build-1-sheet-with-discs.jpg) | ![twisted disc leads](docs/media/build-2-twisted-leads.jpg) | ![Pico and switch board](docs/media/build-3-pico-and-knobs.jpg) |
+| ![boards next to the plate](docs/media/build-4-boards-and-plate.jpg) | ![multimeter debugging](docs/media/build-5-multimeter.jpg) | ![the finished rig](docs/media/build-6-finished-rig.jpg) |
+
+- Step-by-step guide: [docs/BUILD.md](docs/BUILD.md).
+- Parts: [docs/SHOPPING.md](docs/SHOPPING.md).
+
+## Quick start
+
+**No hardware (replay mode).** Each page plays back a real recorded run when no engine is running:
+
+```
+cd web
+python -m http.server 8000
+```
+
+Then open http://localhost:8000. It has four pages:
+
+- `multiply.html`: times tables. Press C for the calculator.
+- `render.html`: the game.
+- `voice.html`: press a number.
+- `live.html`: the raw measurements.
+
+**The full rig (Windows).** You need the plate, the boards, the Pico and a laptop with a 4-pole headset jack.
+
+```
+pip install -r requirements.txt
+python engine/pico.py put firmware/main.py main.py     # once, with MicroPython on the Pico
+python engine/plate_engine.py                          # serves 127.0.0.1:8795
+```
+
+Then serve `web/` as above. The pages switch to "live" on their own.
+
+- **Audio devices:** set them in `engine/devs.py`, or with the `PLATE_OUT` and `PLATE_IN` environment
+  variables. The speaker uses MME "Headphones", left channel. The ear uses the WDM-KS front-panel mic.
+- **Pico port:** set `PLATE_PICO_PORT` (default `COM5`).
+
+To re-record the replays from your own plate, use `engine/build_*_replay.py`.
+
+**Tests.** `python -m pytest` runs 18 tests and needs no hardware:
+
+- the replays and their errors;
+- the engine's pure parts, with audio and the Pico stubbed out;
+- the voice codes against the twin;
+- the build checks in `sim/` (these need `node`).
+
+The ngspice part of the build checks runs when `NGSPICE` points at `ngspice_con`. Use
+`python -m pytest -m "not slow"` to skip the two-minute ones.
+
+## Repo layout
+
+```
+engine/     plate_engine.py (HTTP + audio + Pico), pico.py (raw-REPL client), devs.py (audio devices),
+            build_*_replay.py, DESIGN.md, data/cap.* (21 Dec capability run: the reach view's axes)
+firmware/   main.py: MicroPython for the Pico (24 switch pins, all open at power-up)
+web/        multiply, render, voice and live pages; brand/ (style, fonts, water effect), assets/ (game art),
+            replay/ (recorded runs for offline mode)
+voice/      the two-pass voice: model, code solver, v3 codes, measured plate responses, target words
+sim/        netlist.js / layout.js / steps.js (the build as data), check_build.js, check_steps.js,
+            wire_lengths.js, knob_sim.py, switch_sim.py, spice/run_spice.py
+tests/      pytest
+docs/       BUILD.md, SHOPPING.md, HOW-IT-WORKS.md, media/, shop/ (part photos)
+```
+
+## License
+
+- **Code and docs:** MIT, see [LICENSE](LICENSE).
+- **Fonts in `web/brand/fonts/`:** Geist, Geist Mono and Instrument Serif are under the SIL Open Font
+  License 1.1, not MIT.
