@@ -1,6 +1,6 @@
 # Shopping list
 
-Everything the plate computer uses, merged into one list. Quantities are what we bought; the note says what
+Everything the homemade sound GPU uses, merged into one list. Quantities are what we bought; the note says what
 each part is for. Step-by-step use is in [BUILD.md](BUILD.md).
 
 ## The build

@@ -1,4 +1,4 @@
-# Building the plate computer
+# Building the homemade sound GPU
 
 This is the build as it actually ended up: one aluminium sheet, 24 piezo discs, three breadboards, six
 74HC4066 switch chips, a Raspberry Pi Pico and a laptop. It goes from loose parts to a plate that multiplies

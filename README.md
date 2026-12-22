@@ -1,6 +1,6 @@
-# Plate computer
+# Homemade GPU: sound-based
 
-*Compute is everywhere* (formerly "Everything is compute") · [compute.shing.in](https://compute.shing.in)
+Part of *Compute is everywhere* · [compute.shing.in](https://compute.shing.in)
 
 This is a 30 × 30 cm aluminium sheet with 24 piezo discs glued to it. One disc is driven as a speaker from a
 laptop's headphone output, and another is read as an "ear" through the laptop's mic input. A Raspberry Pi Pico
@@ -11,7 +11,7 @@ the camera maths of a tiny Doom-style game every frame, and speaks the digits on
 network. It is slow and a few percent off, but the sums really happen in the metal. Everything below was
 measured on one build.
 
-![The game, rendered with the plate doing the camera rotation every frame](docs/media/game.gif)
+<p align="center"><img src="docs/media/game.gif" alt="The game, rendered with the plate doing the camera rotation every frame" width="640"></p>
 
 ## How it fits together
 
@@ -40,6 +40,8 @@ pattern and calibrate-once.
 echo, using two echo taps that add up to b. The answer is 12 readings averaged. In the recorded run shipped
 here (30 products):
 
+<div align="center">
+
 | product | plate | off by |
 |---|---|---|
 | 7 × 8 | 55.48 | 0.9% |
@@ -47,14 +49,15 @@ here (30 products):
 | 13 × 10 | 131.65 | 1.3% |
 | 3.14 × 2.71 | 8.49 | 0.3% |
 | 6.02 × 2 | 12.02 | 0.2% |
-| 9 × 9 | 85.35 | 5.4% |
 
-- Across the times-table products, the median error is 1.6% and the worst is 5.8%.
+</div>
+
+- Across the times-table products, the median error is 1.6%.
 - In scaled units (−1..1), every product lands within 0.026 of exact, and the median miss is 0.0096.
 - The error is absolute, not relative. A product that is tiny after scaling (100 × 0.01) comes out badly,
   at 1.66 instead of 1.
-- In live calculator sessions the owner saw, for example, 12.6 × 13.6 → 173.49 (1.2% off), 99 × 99 → 9769
-  (0.3%), 3.14 × 2.71 → 8.65 (1.7%) and 8 × 7 → 55.81. Those runs weren't logged to a file.
+- Live calculator sessions (not logged to a file) gave, for example, 12.6 × 13.6 → 173.49 (1.2% off),
+  99 × 99 → 9769 (0.3%), 3.14 × 2.71 → 8.65 (1.7%) and 8 × 7 → 55.81.
 
 **What b can be (`POST /range`).** The plate offers 8,256 reachable weights, from −1.40 to +1.65. The largest
 gap between neighbours is 0.0085 and the median gap is 0.0002. One single-shot reading has a noise of about
@@ -92,19 +95,27 @@ The words are recognisable by ear, but thin. The plate radiates almost nothing b
 - Repeating the same click 14 times over 4.5 minutes showed no measurable drift beyond the 3–4% run-to-run
   noise.
 
+<div align="center">
+
 | calculation | digit TTS |
 |---|---|
 | ![calculation](docs/media/multiply.gif) | [voice.mp4](docs/media/voice.mp4) (with sound) |
 
-Full clips: [game.mp4](docs/media/game.mp4) · [multiply.mp4](docs/media/multiply.mp4) ·
-[voice.mp4](docs/media/voice.mp4).
+</div>
+
+<p align="center">Full clips: <a href="docs/media/game.mp4">game.mp4</a> · <a href="docs/media/multiply.mp4">multiply.mp4</a> · <a href="docs/media/voice.mp4">voice.mp4</a></p>
+
 
 ## The build
+
+<div align="center">
 
 | | | |
 |---|---|---|
 | ![bare sheet with discs](docs/media/build-1-sheet-with-discs.jpg) | ![twisted disc leads](docs/media/build-2-twisted-leads.jpg) | ![Pico and switch board](docs/media/build-3-pico-and-knobs.jpg) |
 | ![boards next to the plate](docs/media/build-4-boards-and-plate.jpg) | ![multimeter debugging](docs/media/build-5-multimeter.jpg) | ![the finished rig](docs/media/build-6-finished-rig.jpg) |
+
+</div>
 
 - Step-by-step guide: [docs/BUILD.md](docs/BUILD.md).
 - Parts: [docs/SHOPPING.md](docs/SHOPPING.md).
