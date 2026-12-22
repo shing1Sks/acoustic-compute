@@ -36,7 +36,7 @@ pattern and calibrate-once.
 
 ## What it can do (measured)
 
-**a × b (the multiply page, `POST /mul`).** a sets how loud a click is. b sets where the click lands in the
+**Calculation: a × b (the multiply page, `POST /mul`).** a sets how loud a click is. b sets where the click lands in the
 echo, using two echo taps that add up to b. The answer is 12 readings averaged. In the recorded run shipped
 here (30 products):
 
@@ -70,7 +70,7 @@ position, does the perspective divide and draws the pixels.
 - About 1% of frames are hit by a sound-card dropout. The sync click catches these, and the page holds the
   last good value.
 
-**Voice (`voice.html`, engine op `say`).** Each digit is computed in two passes through the plate.
+**Digit TTS (`voice.html`, engine op `say`).** Each digit is computed in two passes through the plate.
 
 - **Pass 1:** the code, as clicks, goes through the metal to the ear disc.
 - **Between the passes:** the laptop applies a tanh, one number at a time.
@@ -92,9 +92,9 @@ The words are recognisable by ear, but thin. The plate radiates almost nothing b
 - Repeating the same click 14 times over 4.5 minutes showed no measurable drift beyond the 3–4% run-to-run
   noise.
 
-| multiply | voice |
+| calculation | digit TTS |
 |---|---|
-| ![multiply](docs/media/multiply.gif) | [voice.mp4](docs/media/voice.mp4) (with sound) |
+| ![calculation](docs/media/multiply.gif) | [voice.mp4](docs/media/voice.mp4) (with sound) |
 
 Full clips: [game.mp4](docs/media/game.mp4) · [multiply.mp4](docs/media/multiply.mp4) ·
 [voice.mp4](docs/media/voice.mp4).
@@ -120,9 +120,9 @@ python -m http.server 8000
 
 Then open http://localhost:8000. It has four pages:
 
-- `multiply.html`: times tables. Press C for the calculator.
+- `multiply.html`: calculation. Times tables; press C for the calculator.
 - `render.html`: the game.
-- `voice.html`: press a number.
+- `voice.html`: digit TTS. Press a number and the plate says it.
 - `live.html`: the raw measurements.
 
 **The full rig (Windows).** You need the plate, the boards, the Pico and a laptop with a 4-pole headset jack.
