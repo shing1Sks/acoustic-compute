@@ -1,4 +1,6 @@
-# Homemade GPU: sound-based
+# DIY GPU
+
+A homemade GPU that computes with sound waves.
 
 Part of *Compute is everywhere* · [compute.shing.in](https://compute.shing.in)
 
