@@ -1,0 +1,583 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[a4paper,margin=1.8cm]{geometry}
+\usepackage{amsmath,amssymb,graphicx,booktabs,hyperref,xcolor}
+\newcommand{\subtitle}[1]{\gdef\thesubtitle{#1}}
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\newcommand{\figph}[1]{\fbox{\parbox{0.9\linewidth}{\centering\itshape Figure to come: #1}}}
+
+\title{Compute is Everywhere}
+\subtitle{A working DIY GPU}
+\author{Shreyash Kumar Singh \\ \url{https://compute.shing.in}}
+\date{December 2026 \quad draft 5}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Almost all computing today runs on transistors that perform bitwise logic, and a multiply-add is built
+out of many such operations. Physical computing takes a different route: it lets a physical process carry out
+the arithmetic directly. In this paper we explore physical computing and extend it into a working compute
+device that uses an acoustic medium. We designed a method that uses wave mechanics in a 1\,mm aluminium sheet
+to perform calculations, with weights that are chosen in software by the timing of the input signal while
+the medium itself stays fixed. With a pair table calibrated once, the prototype computes scalar products with
+a median error of 0.8\% and all thirty test products within 2\%. Reading each pulse train at several instants,
+it performs about 2,500 chosen multiply-adds per second at the accuracy of a single reading (a median miss of
+0.03 on a $-1$ to $1$ scale), and up to 5,500 at lower accuracy, more than half of the bound set by how many
+pulses the audio stream can place. A small 3D game's camera transform runs on it at 11 frames per second, up
+from 2--3. A larger number sits underneath: about 16 million
+multiply-adds per second physically take place in the plate when two receivers are read, but most of them are
+not yet usable. We describe where that gap comes from and how far it can be closed. The prototype is built
+from 24 piezo discs, a Raspberry Pi Pico, 74HC4066 analog switches and a laptop's audio jack, at a parts cost
+of about \$35.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+A modern processor performs a multiply-add by switching transistors. Each bit of each operand passes
+through logic gates, and the energy and time of a multiply-add grow with the number of switching events it
+takes. Machine-learning workloads are dominated by exactly this operation, in the form of matrix
+multiplications.
+
+Physical computing replaces the switching with a physical process whose behaviour already matches the
+arithmetic. In a linear wave medium, signals that meet add together, and each path a signal takes scales it
+by a fixed amount. A weighted sum, the core of a matrix-vector product, is therefore something the medium
+does on its own.
+
+This paper makes two contributions, after preliminary tests on an unmodified laptop (Section~\ref{sec:laptop}):
+\begin{itemize}
+  \item a method for steerable computation in a fixed wave medium, where each weight is selected by the
+  timing of the input rather than by changing the medium (Section~\ref{sec:method});
+  \item an open, low-cost prototype that applies this method in an aluminium plate, with benchmarks for
+  arithmetic, matrix-vector workloads and a two-layer network (Sections~\ref{sec:proto} and~\ref{sec:bench}).
+\end{itemize}
+
+\section{Background}
+\label{sec:background}
+
+\subsection{Digital and wave-based computation}
+
+Table~\ref{tab:compare} sets the two approaches side by side.
+
+\begin{table*}
+  \caption{Digital computation and wave-based computation, side by side.}
+  \label{tab:compare}
+  \centering
+  \begin{tabular}{lll}
+    \toprule
+     & digital (transistor) & wave-based (physical) \\
+    \midrule
+    basic element & a switch: a transistor opened or closed by a voltage & a linear medium: a plate, a room, a waveguide \\
+    how it adds & logic gates combine bits; an adder chains many gates & overlapping signals add by superposition \\
+    how it multiplies & repeated shifts and adds of partial products & each path scales its signal by a fixed amount \\
+    weights & stored as bits in memory & set by the medium, its controls, or the input timing \\
+    precision & exact, as many bits as the hardware has & limited by noise, typically a few bits \\
+    first explored & Boolean switching circuits, Shannon 1937~\cite{shannon1938}; the transistor, 1947~\cite{bardeen1948} & mechanical analog computers~\cite{bush1931}; wave reservoirs~\cite{fernando2003}; optical networks~\cite{shen2017, lin2018} \\
+    today & CPUs, GPUs and accelerators & photonic processors in pilots~\cite{ahmed2025, qant2026}; research prototypes \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\textbf{Digital.} Shannon showed in 1937 that networks of switches follow Boolean algebra~\cite{shannon1938}.
+Switches in series form an AND, switches in parallel form an OR (Figure~\ref{fig:gates}), and together with
+NOT these build any logic function and any arithmetic circuit. The transistor made the switch small and fast
+enough for large-scale integration~\cite{bardeen1948}. A GPU performs a multiply-add by switching a large
+number of such transistors.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/gates.svg}
+  \caption{Digital computation: a transistor acts as a switch; switches in series and in parallel form AND
+  and OR gates.}
+  \label{fig:gates}
+\end{figure}
+
+\textbf{Wave-based.} Send a short pulse into a linear medium at one point and record at another. The
+recording is the medium's impulse response $h(t)$. For a train of pulses with amplitudes $a_k$ at times
+$t_k$, linearity gives
+\begin{equation}
+  y(T) = \sum_k a_k \, h(T - t_k).
+  \label{eq:superposition}
+\end{equation}
+Each pulse is an input and each value $h(T - t_k)$ is a weight, so a single reading $y(T)$ is a weighted
+sum. Reading many outputs, at different times or positions, gives a matrix-vector product
+$\mathbf{y} = H\mathbf{a}$ (Figure~\ref{fig:timing}).
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/timing.svg}
+  \caption{Wave-based computation: two pulses enter the medium at different times; their responses add,
+  and one reading at time $T$ is a weighted sum.}
+  \label{fig:timing}
+\end{figure}
+
+\subsection{Physical computing: prior work}
+
+Analog computers solved differential equations with mechanical and electrical parts long before digital
+machines took over~\cite{bush1931}. Interest returned with neural networks. Fernando and Sojakka used the
+surface waves in a tank of water as a reservoir and trained a linear readout to recognise spoken
+digits~\cite{fernando2003}; physical reservoir computing has since been demonstrated in many
+media~\cite{tanaka2019}. In optics, Shen et al.\ ran a neural network on a programmable nanophotonic
+processor~\cite{shen2017}, and Lin et al.\ built 3D-printed diffractive layers that classify handwritten
+digits as light passes through them~\cite{lin2018}. Hughes et al.\ showed that wave propagation is
+equivalent to a recurrent neural network and designed a medium that classifies vowels from raw
+audio~\cite{hughes2019}. Wright et al.\ trained physical systems with backpropagation, including a metal
+plate driven by sound~\cite{wright2022}, which is the closest work to ours.
+
+The field has also moved into industry. Lightmatter demonstrated photonic processors running modern
+neural networks at practical precision~\cite{ahmed2025}, and Q.ANT has placed photonic processors in
+data-centre pilots~\cite{qant2026}. \todo{add analog in-memory computing (IBM, Mythic) with checked citations}
+
+\subsection{What is different here}
+
+In reservoir computing the medium's matrix is fixed and only a digital readout is trained. In the designed
+media of~\cite{hughes2019, lin2018} the matrix is fixed at fabrication for one task. In~\cite{wright2022} the
+medium is trained end to end as a black box for one task. In each case the user cannot request a specific
+weight. Our method keeps the medium fixed and makes individual weights selectable in software, which is what
+allows exact, general arithmetic on the same hardware (Section~\ref{sec:method}). \todo{complete the
+literature search before claiming this as a first}
+
+\section{Preliminary tests on consumer hardware}
+\label{sec:laptop}
+
+Before the build, we tested the principle on the existing parts of one laptop (Lenovo, Intel i7-1255U) in an
+ordinary room. Each test drives one part and reads another, estimates the matrix $H$ from known inputs, and
+scores fresh inputs against it, counting only the multiply-adds done by the physics. Sound (speakers to
+microphones through the room's echo) reached about 4 effective bits, up to $128 \times 680$ and 262,500
+multiply-adds per second; light (screen to wall to webcam) reached 2--3 bits; heat (CPU cores to temperature
+sensors) stayed below one bit (Figure~\ref{fig:laptop}). Used as the first layer of a digit classifier, the
+room echo gave 95.6\% test accuracy against 97.6\% on raw pixels. Like every reservoir, though, these paths
+offer a fixed matrix with no way to choose a single weight, which is what the build sets out to fix.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/laptop-summary.png}
+  \caption{Preliminary tests: effective bits of each laptop path used as a physical matrix multiplier.}
+  \label{fig:laptop}
+\end{figure}
+
+\section{Method: steerable wave computation}
+\label{sec:method}
+
+\subsection{Weights from timing}
+
+In Equation~\eqref{eq:superposition} the weight applied to pulse $k$ is $h(T - t_k)$, which depends only on
+when the pulse is sent. The impulse response of a plate rings for several milliseconds and takes many
+different values over that time. Once $h$ has been measured, a desired weight $w$ can be selected by
+choosing the send time. Where no single sample of $h$ equals $w$, two samples whose sum is $w$ are used,
+with two pulses timed so that both responses arrive at $T$:
+\begin{equation}
+  y(T) = a\,h(\tau_1) + a\,h(\tau_2) = a\,w,
+  \label{eq:pair}
+\end{equation}
+where $h(\tau_1) + h(\tau_2) = w$.
+The medium is unchanged; the weight is a software choice. Several such pulse pairs aimed at the same $T$
+produce one row of a matrix-vector product, $y(T) = \sum_i v_i w_i$.
+
+\subsection{Model, error and capacity}
+
+\textbf{Model.} Sampled at rate $f_s = 48$\,kHz, Equation~\eqref{eq:superposition} is a matrix product
+$\mathbf{y} = H\mathbf{x}$, where $\mathbf{x}$ holds the pulse amplitudes on a time grid and $H$ is the
+Toeplitz matrix built from $h$. Every recorded sample is a sum over the whole ringing, so the plate performs
+about $L \approx 400$ multiply-adds per sample per receiver, where $L$ is the number of independent echo
+values in the 8.5\,ms ring.
+
+\textbf{One row.} A row with $K$ terms uses $2K$ pulses, one pair per weight (Equation~\eqref{eq:pair}),
+and one reading:
+\begin{equation}
+  \hat y = g \sum_{i=1}^{K} v_i \bigl(h(\tau_{i,1}) + h(\tau_{i,2})\bigr) + \lambda\, y_{\text{prev}} + \varepsilon,
+  \label{eq:error}
+\end{equation}
+with a gain $g$ fitted once, a leak $\lambda \approx 0.03$ from the previous row, and reading noise
+$\varepsilon$ with standard deviation $\sigma \approx 0.018$ of full scale. Averaging $N$ readings with the
+$+\,+\,-\,-$ pattern removes the leak and reduces the noise to $\sigma/\sqrt{N}$; for $N = 12$ that is
+0.005, below the measured median miss of 0.0096, so the remaining error is fixed (gain and weight
+quantisation), not random.
+
+\textbf{How many terms fit.} The echo values used lie 0.2--3\,ms after a pulse (134 samples), and pulses of
+one row are kept at least 5 samples apart, so one row can hold at most about 13 terms in principle; in practice,
+with weights matched closely, eight fit (B6). Throughput then follows
+\begin{equation}
+  R_{\text{usable}} = \frac{K}{\Delta t_{\text{row}}}, \qquad R_{\text{raw}} = f_{\text{read}} \cdot L,
+  \label{eq:rates}
+\end{equation}
+with $\Delta t_{\text{row}} = 8$\,ms between rows plus one sync pulse per 94\,ms period, about 107 rows per
+second. With $K = 7$ this gives 747 per second, as measured. The raw rate, with about 20,000 useful readings
+per second, is about 8 million per receiver. Section~\ref{sec:constraints} discusses closing this gap.
+
+\textbf{Any matrix.} A matrix $W \in \mathbb{R}^{m \times n}$ becomes $m$ rows of $n$ terms, split into
+rows of at most eight terms whose partial sums are added. Signs need no extra step, since the reachable weights
+span $-1.40$ to $+1.65$. Magnitudes are handled by the block floating point scaling below.
+
+\subsection{Calibration}
+
+The method needs $h$ to be known and stable. The system measures it once, by averaging about 6\,s of
+repeated pulses, together with the input latency of the audio path and a single gain factor fitted on 30
+sums with known results. During operation it only tracks small timing drift, using a sync pulse at the start
+of each period. It applies no automatic gain control and no re-fitting. A new calibration runs when the
+stored one is older than 15 minutes.
+
+\subsection{Pair table}
+
+The impulse response predicts each pair's weight, but the plate's real weight differs by a small amount that
+is the same every time the pair is used. Averaging cannot remove it, because every reading repeats it. So,
+like the impulse response, the pair table is measured once: about 520 pairs spread over the weight range are
+each read 12 times, and their real weights stored. Across the table the real weight differs from the
+prediction by a median of 0.014; 22 pairs were off by more than 0.08 or too noisy and are never used. From
+then on a weight is served by the good pair whose \emph{measured} weight is closest, and the 12 readings of a
+product use the three closest pairs in turn, so any bias left over averages out. Nothing is re-fitted during a
+run.
+
+\subsection{Two readings per pulse train}
+
+A pulse contributes to every later reading, with weight $h$ at the delay between them. So one pulse train
+can serve two rows: reading at $T$ and at $T + \delta$ gives two weighted sums of the same inputs, with
+weights $h(\tau)$ and $h(\tau + \delta)$. For the game's camera transform, each point's inputs $v_x, v_z$ are
+sent as three signed pulses each (signs only, so the laptop still multiplies nothing), with offsets chosen so
+that the reading at $T$ is $v_x \cos\theta - v_z \sin\theta$ and the reading at $T + 0.5$\,ms is
+$v_x \sin\theta + v_z \cos\theta$. The offsets are also chosen so that their echoes stay small at the next
+points' readings, which lets points sit 5\,ms apart instead of 8\,ms per row. Each frame is played as one
+period, exactly as long as its points need. Compared with one row per output, this halves the pulses and the
+time per point.
+
+\subsection{Timing marks}
+
+Every period starts with a sync pulse, used to follow small timing drift. It is located by matching the
+pulse's full measured shape rather than its loudest sample, and drift is only followed when the match is
+strong. On this build the pulse's response has two lobes of nearly equal size, 3 samples apart; locating it by
+its loudest sample let the timing jump between them, which shifted every reading and was the largest error
+source before the fix.
+
+\subsection{Cancelling residual ringing}
+
+Each reading contains about 3\% of the previous row's response. For scalar products the system takes 12
+readings and alternates the sign of $a$ in the pattern $+\,+\,-\,-$. Each reading is multiplied by its own
+sign before averaging. The product always enters with a positive sign, while the residual from the previous
+reading enters with the sign $s_r s_{r-1}$, which alternates along this pattern and cancels. Offsets that do
+not depend on the sign of $a$ cancel as well.
+
+\subsection{Range and scaling}
+
+Inputs are amplitudes in $[-1, 1]$. Larger values are scaled by a power of two on input and rescaled on
+output (block floating point). The nonlinearity of a neural network cannot be done by the linear medium and
+is applied digitally between passes.
+
+\section{Prototype}
+\label{sec:proto}
+
+\subsection{Design}
+
+The prototype is a $300 \times 300 \times 1$\,mm aluminium sheet with 24 piezo discs of 35\,mm glued to it
+(Figure~\ref{fig:top}).
+\begin{itemize}
+  \item \textbf{Transmitter:} one disc, driven from the laptop's headphone output.
+  \item \textbf{Receiver:} one disc, read through the laptop's microphone input.
+  \item \textbf{Control discs:} the remaining discs are connected through 74HC4066 analog switches, set by a
+  Raspberry Pi Pico over USB. Switching a disc in or out changes how the plate rings, which changes $H$.
+  Seven of them are used as the main controls (B discs).
+\end{itemize}
+The whole system connects to the laptop through one 4-pole 3.5\,mm cable. It uses no amplifier, external
+sound card or laboratory equipment. \todo{exact parts total from the shopping list; estimate \$30--40}
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/plate-top.webp}
+  \caption{The prototype from above. \todo{mark transmitter (yellow), receiver (aqua) and B discs (blue)}}
+  \label{fig:top}
+\end{figure}
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.32\textwidth]{figures/build-1-sheet-with-discs.jpg}
+  \includegraphics[width=0.32\textwidth]{figures/build-3-pico-and-knobs.jpg}
+  \includegraphics[width=0.32\textwidth]{figures/build-6-finished-rig.jpg}
+  \caption{The build: the sheet with its discs, the Pico and the switch boards, and the finished system.}
+  \label{fig:build}
+\end{figure*}
+
+\subsection{Properties of the medium}
+
+One pulse rings for about 8.5\,ms, which gives about 400 independent echo values per transmitter-receiver
+path (Figure~\ref{fig:twin}). Random patterns of the control switches move these weights in about 7
+independent directions above the noise floor. Repeating the same pulse 14 times over 4.5 minutes showed no
+drift beyond the 3--4\% run-to-run noise.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/bench-twin.png}
+  \caption{The measured impulse response of one path, from 0.2 to 3\,ms after the pulse. These samples are
+  the weights the method selects from.}
+  \label{fig:twin}
+\end{figure}
+
+\section{Benchmarks}
+\label{sec:bench}
+
+We define nine benchmarks. All results are from one build and come from logged runs, which are included in
+the repository with the code that produced them.
+
+\textbf{B1, scalar product.} Thirty products: the 8 and 9 times tables, $7 \times 8$, $12 \times 12$,
+$9 \times 9$, $99 \times 99$, $12.6 \times 13.6$ and decimals such as $3.14 \times 2.71$. Each number is
+scaled into range by a power of two, as the calculator does, and each product averages 12 readings with the
+$+\,+\,-\,-$ pattern. Without the pair table the median error is 2.0\% and the worst 8.8\%. With it, the
+median halves to 1.0\% and the worst falls to 4.2\% (Figure~\ref{fig:mul}). With 24 readings and $b$ scaled
+into the table's full range (0.73--1.45, so a product uses more of the plate's range), the median is 0.78\%
+and every product is within 2.0\%; $9 \times 9$ gives 80.16. The cost is speed: 24 readings take about
+0.22\,s per product.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.62\textwidth]{figures/bench-products.png}
+  \includegraphics[width=0.36\textwidth]{figures/screen-multiply.png}
+  \caption{B1. Left: error over thirty products, without and with the pair table, and with 24 readings and
+  full-range scaling. Right: the live calculator page.}
+  \label{fig:mul}
+\end{figure*}
+
+\textbf{B2, weight range and resolution.} The pairs of echo samples between 0.2 and 3\,ms give 8,256
+reachable weights from $-1.40$ to $+1.65$, with a largest gap of 0.0085 and a median gap of 0.0002
+(Figure~\ref{fig:reach}). The noise of one reading is about 0.018 of full scale, so resolution is set by
+noise, not by the weight grid.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/bench-reach.png}
+  \caption{B2. Distribution of the 8,256 weights reachable with two-sample pairs.}
+  \label{fig:reach}
+\end{figure}
+
+\textbf{B3, matrix-vector workload.} A small first-person game uses the plate for its camera transform,
+$x\cos\theta - z\sin\theta$ and $x\sin\theta + z\cos\theta$, for 20--40 sums per frame. The laptop handles
+the perspective division and drawing only. With one row per output (8\,ms apart) the plate serves 47 camera
+points per second and the game runs at 2--3 frames per second. With two readings per pulse train and points
+5\,ms apart it serves 175 points per second, 3.7 times as many, at the same accuracy (7.5\% against 8.0\%;
+Figure~\ref{fig:slots}). At 4\,ms it serves 210 per second at 8.4\%. In a recorded live run with 5\,ms points
+the game ran at 11.1 frames per second for 75\,s: 833 frames, none flagged, a median frame error of 7.2\% and
+90\% below 9.9\% (Figure~\ref{fig:game}).
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/bench-slots.png}
+  \caption{B3. Camera points per second and frame error for one row per output (8\,ms) and for two readings
+  per pulse train with points 6, 5 and 4\,ms apart.}
+  \label{fig:slots}
+\end{figure}
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.33\textwidth]{figures/bench-game.png}
+  \includegraphics[width=0.62\textwidth]{figures/screen-render.png}
+  \caption{B3. Left: per-frame error of the camera transform in the recorded 75\,s run. Right: the game page
+  live from the plate at 12.6 frames per second.}
+  \label{fig:game}
+\end{figure*}
+
+\textbf{B4, two-layer network.} The plate speaks the digits one to ten through two passes. In the first
+pass a stored code (about 9,500 values per second) goes through the plate as pulses. The laptop applies a
+$\tanh$ and a soft limiter. In the second pass the result is played back through the plate into the air.
+The first pass matches the prediction from the measured impulse response with a correlation of 0.91--0.98
+across the logged full runs. The words are recognisable but thin, because the plate radiates little below
+1.5\,kHz.
+
+\textbf{B5, stability.} No drift beyond run-to-run noise over 4.5 minutes; calibration is repeated every
+15 minutes.
+
+\textbf{B6, throughput.} Rows are read 8\,ms apart, about 107 rows per second, so throughput grows with
+the number of terms per row. We measured rows of 1 to 10 random terms (Figure~\ref{fig:terms}). The error of a
+reading stays near 0.03 of full scale from one term to eight: packing terms into a row costs almost nothing in
+accuracy. What limits it is room. Each term needs two pulses inside the 0.2--3\,ms echo window, kept 5 samples
+apart, and from nine terms on a row no longer fits. Seven-term rows give a measured 747 usable multiply-adds per
+second; the game's schedule above gives about 670 while running live.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/bench-terms.png}
+  \caption{B6. (a) Median miss of one reading against terms per row. (b) Usable multiply-adds per second.}
+  \label{fig:terms}
+\end{figure}
+
+\textbf{B7, compute distribution.} Figure~\ref{fig:split} counts, from the engine code, what each side does
+per task unit. The plate performs every multiply-add of the requested computation. The laptop's arithmetic
+inside the computation is limited to sign flips, averaging and one gain division per reading (B1), one gain
+division per row plus the search for each period's sync pulse (B3), and the $\tanh$ between passes (B4).
+Drawing the game's pixels is outside the computation and is shown separately. In B1 the laptop's averaging
+(about 40 operations) outnumbers the plate's 24 multiply-adds: that is the cost of precision through
+repetition. With single readings, as in B3, it falls to one division per row.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/compute-split.png}
+  \caption{B7. Operations per task unit on the plate and on the laptop, counted from the engine code. B4
+  counts the full convolution through the plate in both passes ($\approx 4{,}750$ code values $\times$ 4
+  samples $\times$ 408 echo values $\times$ 3 repeats, plus the second pass).}
+  \label{fig:split}
+\end{figure*}
+
+\textbf{B8, how far it goes.} The game's schedule generalises: a pulse train with $K$ inputs, read at $R$
+instants 0.5\,ms apart, computes an $R \times K$ matrix times a vector, with blocks a few milliseconds apart and
+two or three signed pulses per weight. We swept $K$, $R$, the spacing and the pulses per weight, 47 schedules in
+all (Figure~\ref{fig:ladder}). At the accuracy of a single reading (median miss 0.028), $6 \times 2$ blocks 4\,ms
+apart give 2,494 chosen multiply-adds per second, 3.3 times the 747 of one reading per row. Accepting larger
+misses gives 3,325 ($8 \times 2$, miss 0.040), 4,156 ($10 \times 2$, 0.060) and at most 5,505 ($8 \times 4$,
+0.091). What limits it is pulses crowding each other in the few milliseconds of a block, the approximation
+of hitting $R$ weights with two or three pulses, and leftover ringing from the previous block.
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.8\textwidth]{figures/capacity-ladder.png}
+  \caption{B8. Speed against accuracy for 47 block schedules ($K$ inputs $\times$ $R$ readings per pulse
+  train) and for one reading per row. The dashed line is the bound set by pulse placement in a 48\,kHz audio
+  stream.}
+  \label{fig:ladder}
+\end{figure*}
+
+\textbf{B9, inference.} A small client library compiles any matrix-vector product into $6 \times 2$ blocks
+(\texttt{plate\_infer.py}). With it, a neural network with 64 inputs, 16 hidden units ($\tanh$) and 10 outputs
+reads $8 \times 8$ handwritten digits, both layers on the plate. Trained on the laptop with noise the size of the
+plate's miss, it reads 96.0\% of 150 unseen test digits correctly on the plate, against 99.3\% for the same
+network computed exactly. One digit is about 1,170 multiply-adds in 0.43\,s of pulses; the laptop adds the tiles'
+partial sums (about 177 additions), applies 26 $\tanh$ and scales by powers of two.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/screen-digits.png}
+  \caption{B9. The digit page live from the plate: the $8 \times 8$ input, the plate's answer, and the network's
+  ten outputs.}
+  \label{fig:digits}
+\end{figure}
+
+\begin{table}
+  \caption{Summary of the benchmarks.}
+  \label{tab:bench}
+  \centering
+  \begin{tabular}{ll}
+    \toprule
+    benchmark & result \\
+    \midrule
+    B1 scalar product & median 0.78\%, all within 2\% \\
+    B2 weights & 8,256, $-1.40$ to $+1.65$ \\
+    B3 matrix-vector & 11.1 fps, median 7.2\% \\
+    B4 two-layer network & pass 1 match 0.91--0.98 \\
+    B5 stability & no drift in 4.5 min \\
+    B6 throughput & 747 measured (7 terms) \\
+    B7 compute split & all multiply-adds on the plate \\
+    B8 capacity & 2,494 at miss 0.028; up to 5,505 \\
+    B9 inference (digits) & 96.0\% (laptop 99.3\%) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Constraints and opportunities}
+\label{sec:constraints}
+
+\subsection{Throughput: usable versus raw}
+
+A few thousand multiply-adds per second is very low; a phone performs billions. But it is far below what the
+plate physically does. Every audio sample the receiver records is a sum over about 400 echo values, so at
+20,000 useful readings per second one receiver sees about 8 million multiply-adds per second, and two
+receivers about 16 million (Figure~\ref{fig:throughput}). It helps to separate three levels:
+
+\begin{itemize}
+  \item \textbf{Raw:} every echo times every input, which physically happens: about 8 million per second per
+  receiver.
+  \item \textbf{Controllable:} weights we choose. Each chosen weight needs something we control, here the
+  placement of a pulse in the audio stream. At 48,000 samples per second with pulses kept 5 samples apart,
+  this bounds chosen weights to the order of 10,000 per second per transmitter.
+  \item \textbf{Used:} 747 per second with one reading per row, 2,494 with several readings per pulse train at
+  the same accuracy, and up to 5,505 at lower accuracy (B8).
+\end{itemize}
+
+\begin{figure*}
+  \centering
+  \includegraphics[width=0.8\textwidth]{figures/throughput.png}
+  \caption{Usable and raw throughput on a log scale. Blue bars are measured with chosen weights; the room
+  echo uses a fixed matrix; the raw rate counts every echo the plate physically sums.}
+  \label{fig:throughput}
+\end{figure*}
+
+The step from used to controllable is about reading more instants per pulse train. Two readings per train
+gave the game a 3.7 times higher point rate (B3), and the block schedules of B8 reach more than half of the
+bound. Stated generally: we want readings at instants
+$T_1, \dots, T_M$, each equal to a chosen row $\mathbf{w}_j^\top \mathbf{v}$. With pulse amplitudes
+$\mathbf{x} = E\mathbf{v}$, the readings are $H_T E \mathbf{v}$, so we need $H_T E \approx W$ with $E$ sparse;
+a dense $E$ would make the laptop do a matrix multiply to prepare the pulses and defeat the purpose. How large
+$M$ can grow while $E$ stays sparse sets how far towards the controllable bound the plate can go. More
+transmitters and receivers multiply every level: the laptop offers two outputs and one input, and a
+multichannel sound card would put more of the 24 discs to work.
+
+The step from controllable to raw needs a different kind of computation: one that accepts the plate's own
+weights. Using the plate's full matrix as a fixed layer and training a network around it, as the room echo
+did for digits (95.6\%), counts every raw multiply-add as used, at the price of exact, chosen arithmetic.
+\todo{measure the plate as a fixed layer}
+
+\subsection{Nonlinearity}
+
+The plate only adds. Every nonlinear step leaves the medium, is computed by the laptop and is sent back,
+as in B4. For deep networks this round trip would dominate. Media with a built-in nonlinearity, or a simple
+analog nonlinearity between passes, would remove it.
+
+\subsection{Precision}
+
+The error of a single reading is about 0.03 of full scale, independent of the number of terms (B6). Averaging
+and the pair table bring scalar products to a median of 0.8\% (B1), about seven bits. Small products remain
+the weak case, because the error is absolute: a product that uses a third of the range comes out three times
+worse in relative terms, which is why scaling into the table's full range helps. Better converters than a
+laptop's audio path would lower the floor further.
+
+\subsection{Energy}
+
+We have not measured energy yet; here is an estimate with its assumptions. A 35\,mm piezo disc is about
+20\,nF, and a laptop headphone output at full volume swings about 1\,V. Each pulse then costs on the order of
+10\,nJ to drive. The game's schedule sends about 1,000 pulses per second, about 10\,$\mu$W of drive, which is
+about 15\,nJ per usable multiply-add but only about 1\,pJ per raw multiply-add, roughly what a modern GPU
+spends per multiply-add. The laptop, its audio path and the Pico around the plate draw watts, so per usable
+multiply-add the system as a whole is many orders of magnitude worse than a GPU. The medium's own share is
+nearly free; the electronics are the cost. \todo{measure the drive voltage at the disc and the laptop's power
+with and without the engine running}
+
+\subsection{Other media}
+
+The method needs only a linear medium with a long enough impulse response: measure $h$ once, select weights
+by timing, read at a chosen instant. The same steps apply to other acoustic structures and to optics, where
+the same superposition happens at frequencies many orders of magnitude higher.
+
+\section{Outlook}
+\label{sec:outlook}
+
+We think the future of energy-efficient compute will be increasingly physical. Matrix multiplication is
+the dominant workload of machine learning, and superposition performs it without switching. Light is the
+most promising medium for scaling this up, and companies are already building photonic processors for data
+centres~\cite{ahmed2025, qant2026}. The prototype in this paper is far from that scale. Its value is that it
+makes the idea concrete and inexpensive: it shows steerable, general arithmetic in a fixed physical medium,
+and it can be rebuilt by anyone for about \$35. \todo{owner is still deciding whether this section draws
+conclusions or stays an outlook}
+
+The build guide, engine, firmware and all recorded runs are at
+\url{https://github.com/shing1Sks/diy-gpu} \todo{repository is private}, and the live pages are at
+\url{https://compute.shing.in}.
+
+\begin{thebibliography}{99}
+\bibitem{shannon1938} C.\,E. Shannon. A symbolic analysis of relay and switching circuits.
+\emph{Transactions of the AIEE}, 57(12):713--723, 1938. (MIT master's thesis, 1937.)
+\bibitem{bardeen1948} J. Bardeen and W.\,H. Brattain. The transistor, a semi-conductor triode.
+\emph{Physical Review}, 74:230, 1948.
+\bibitem{bush1931} V. Bush. The differential analyzer: a new machine for solving differential equations.
+\emph{Journal of the Franklin Institute}, 212(4):447--488, 1931.
+\bibitem{fernando2003} C. Fernando and S. Sojakka. Pattern recognition in a bucket. In \emph{Advances in
+Artificial Life (ECAL 2003)}, LNCS 2801, pages 588--597. Springer, 2003.
+\bibitem{tanaka2019} G. Tanaka et al. Recent advances in physical reservoir computing: a review.
+\emph{Neural Networks}, 115:100--123, 2019.
+\bibitem{shen2017} Y. Shen, N.\,C. Harris et al. Deep learning with coherent nanophotonic circuits.
+\emph{Nature Photonics}, 11:441--446, 2017.
+\bibitem{lin2018} X. Lin, Y. Rivenson, N.\,T. Yardimci, M. Veli, Y. Luo, M. Jarrahi and A. Ozcan. All-optical
+machine learning using diffractive deep neural networks. \emph{Science}, 361:1004--1008, 2018.
+\bibitem{hughes2019} T.\,W. Hughes, I.\,A.\,D. Williamson, M. Minkov and S. Fan. Wave physics as an analog
+recurrent neural network. \emph{Science Advances}, 5(12):eaay6946, 2019.
+\bibitem{wright2022} L.\,G. Wright, T. Onodera, M.\,M. Stein, T. Wang, D.\,T. Schachter, Z. Hu and
+P.\,L. McMahon. Deep physical neural networks trained with backpropagation. \emph{Nature}, 601:549--555, 2022.
+\bibitem{ahmed2025} S.\,R. Ahmed et al. Universal photonic artificial intelligence acceleration.
+\emph{Nature}, 640:368--374, 2025.
+\bibitem{qant2026} Q.ANT. Photonic NPU pilot deployments, 2026. \todo{replace with a primary source}
+\end{thebibliography}
+
+\end{document}

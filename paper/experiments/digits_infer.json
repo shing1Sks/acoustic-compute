@@ -1,0 +1,12 @@
+{
+ "n": 60,
+ "plate_acc": 0.9666666666666667,
+ "laptop_acc_same": 0.9833333333333333,
+ "laptop_acc_all": 0.9924433249370277,
+ "laptop_noise_acc": 0.9874055415617129,
+ "macs_per_digit": 1165.3333333333333,
+ "plate_ms_per_digit": 431.06666666666666,
+ "laptop_adds_per_digit": 176.53333333333333,
+ "wall_s_per_digit": 1.1255028168360393,
+ "flagged": 0
+}
