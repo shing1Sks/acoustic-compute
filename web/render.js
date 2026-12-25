@@ -9,6 +9,7 @@
  */
 (() => {
   const ENGINE = 'http://127.0.0.1:8795';
+  const Q = new URLSearchParams(location.search), CLASSIC = Q.has('classic'), SLOT_MS = +(Q.get('slot') || 5), INFLIGHT = +(Q.get('inflight') || 14);   // ?classic = the original 8 ms rows; ?slot=4 = tighter slots
   const $ = id => document.getElementById(id);
   const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -173,7 +174,7 @@
   const st = $('strip'), sg = st.getContext('2d');
   function strip(clicks, periods) {
     const dpr = window.devicePixelRatio || 1, Wd = st.clientWidth, Hd = st.clientHeight; st.width = Wd * dpr; st.height = Hd * dpr; sg.setTransform(dpr, 0, 0, dpr, 0, 0); sg.clearRect(0, 0, Wd, Hd);
-    if (!clicks || !clicks.length) return; const PER = 4498 / 48, T = Math.max(1, periods) * PER, lw = Math.max(2, Wd / 500);
+    if (!clicks || !clicks.length) return; const PER = 4498 / 48, T = Math.max(0.3, periods) * PER, lw = Math.max(2, Wd / 500);
     sg.fillStyle = 'rgba(233,241,243,.13)'; sg.fillRect(0, Hd / 2 - 1, Wd, 2);
     for (const [t, a] of clicks) { const x = t / T * Wd, h = Math.abs(a) / 0.8 * (Hd / 2 - 2); sg.fillStyle = a === 0.5 && Math.abs(t - Math.round(t / PER) * PER) < 0.02 ? '#e9f1f3' : a >= 0 ? '#ffd422' : 'rgba(255,212,34,.55)';
       sg.fillRect(x - lw / 2, a >= 0 ? Hd / 2 - h : Hd / 2, lw, h); }
@@ -195,9 +196,10 @@
     frameNo++; for (const d of DRONES) if (d.hurt > 0) d.hurt--;
     draw(cam, showExact); strip(clicks, periods); window.POOL?.drop(Math.random() * 1.4 - .7, Math.random() * .8 - .4, .35, 'a'); dbg = { pts: cam.size, cols: zbuf.reduce((a, z) => a + (z < 1e8), 0), me: [me.x.toFixed(1), me.z.toFixed(1), me.th.toFixed(2)], ids: meta.ids.length };   // each frame the plate computed: a drop
     const now = performance.now(); times.push(now); while (times.length && now - times[0] > 4000) times.shift();
+    (window.__ft ||= []).push(now); if (window.__ft.length > 600) window.__ft.shift();   // frame times, for checking smoothness
     if (times.length > 1) $('fps').textContent = ((times.length - 1) / ((now - times[0]) / 1000)).toFixed(1);
-    let se = 0, sn = 0; y.forEach((v, k) => { if (badRow(k)) return; se += (v - exact[k]) ** 2; sn += exact[k] ** 2; }); errs.push(Math.sqrt(se / Math.max(sn, 1e-9))); while (errs.length > 12) errs.shift();
-    const errPct = (100 * errs.reduce((a, b) => a + b, 0) / errs.length).toFixed(1);
+    y.forEach((v, k) => { if (!badRow(k)) errs.push(Math.abs(v - exact[k])); }); while (errs.length > 400) errs.shift();   // each number's own miss
+    const srt = [...errs].sort((a, b) => a - b), miss = srt.length ? srt[Math.floor(srt.length / 2)].toFixed(3) : '–';
     // this frame's maths: the turn, and a few wall corners in view (in -> plate -> exact)
     const th = meta.cam[2], fm = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), deg = ((th * 180 / Math.PI) % 360 + 360) % 360;
     $('turn').innerHTML = `turned ${deg.toFixed(0)}°<br><span class="c">cos ${(Math.cos(th) < 0 ? '−' : '') + Math.abs(Math.cos(th)).toFixed(2)}&nbsp;&nbsp;sin ${(Math.sin(th) < 0 ? '−' : '') + Math.abs(Math.sin(th)).toFixed(2)}</span><small>cos and sin are set as echo timings; the corners go in as click loudness</small>`;
@@ -207,19 +209,43 @@
     const shown = rowsT.slice(0, 3); while (shown.length < 3) shown.push(null);                 // always three rows: the panel never jumps
     $('tbl').querySelector('tbody').innerHTML = shown.map(r => r ? `<tr><td>&nbsp;</td><td>${fm(r.px)}, ${fm(r.pz)}</td><td>${fm(r.ex)}, ${fm(r.ez)}</td></tr>` : '<tr><td>&nbsp;</td><td></td><td></td></tr>').join('');
     $('tbl').querySelectorAll('tbody tr').forEach((tr, i) => { const r = rowsT[i]; if (r) tr.firstChild.textContent = `${fm(r.dx)}, ${fm(r.dz)}`; });
-    $('foot').textContent = `${y.length} sums done by the plate this frame, ${errPct}% off exact`;
+    $('foot').textContent = !live && engineErr ? `Recorded run. The plate engine is up but failed: ${engineErr}. Restart the engine.` : `${y.length} sums done by the plate this frame · each number off by ${miss} on a −1 to 1 scale (median)`;
   }
-  let pendingPing = false;
+  let pendingPing = false, engineErr = '';
+  // fast mode, smooth: requests go out on a steady clock (one per plate frame length, so the plate stays busy without a
+  // queue building up), and each reply is shown a fixed delay after its request, so frames appear evenly spaced
+  const shownQ = [], rtts = []; let nextReq = 0, ewmaP = 90, delay = 700;
   async function requestFrame() {
-    inflight++; const f = buildFrame(); const meta = { ids: f.ids, scale: f.scale, cam: f.cam, drones: f.drones, t: +clock.toFixed(3), ping: pendingPing };
+    const t0 = performance.now(); inflight++; const f = buildFrame(); const meta = { ids: f.ids, scale: f.scale, cam: f.cam, drones: f.drones, t: +clock.toFixed(3), ping: pendingPing };
     try {
-      const r = await fetch(ENGINE + '/frame', { method: 'POST', body: JSON.stringify({ rows: f.rows, meta }) });
-      if (!r.ok) throw new Error('engine ' + r.status);
-      const o = await r.json(); if (!live) { live = true; mode(); } present(meta, o.y, o.exact, o.clicks, o.periods, o.bad_periods, o.rows_per_period);
-    } catch (e) { if (live) { live = false; mode(); } await startReplay(); }
+      // fast schedule: each point is one click train read twice (x_cam at T, z_cam at T + 0.5 ms), points 5 ms apart
+      const body = { rows: f.rows, meta };
+      if (!CLASSIC) body.slots = { points: f.rows.filter((_, k) => k % 2 === 0).map(r => [r[0], r[2]]), c: Math.cos(f.cam[2]), s: Math.sin(f.cam[2]), dt_ms: SLOT_MS, delta_ms: 0.5, nclk: 3 };
+      const r = await fetch(ENGINE + '/frame', { method: 'POST', body: JSON.stringify(body) });
+      if (!r.ok) { let m = 'engine ' + r.status; try { m = (await r.json()).error || m; } catch (e) {} throw new Error(m); }
+      const o = await r.json(); if (!live) { live = true; mode(); }
+      const args = [meta, o.y, o.exact, o.clicks, o.period_ms ? o.period_ms / (4498 / 48) : o.periods, o.bad_periods, o.rows_per_period];
+      if (CLASSIC) present(...args);
+      else {
+        rtts.push(performance.now() - t0); if (rtts.length > 40) rtts.shift();
+        const srt = [...rtts].sort((a, b) => a - b), p90 = srt[Math.floor(0.9 * (srt.length - 1))];
+        delay += (Math.min(1600, Math.max(250, p90 + 40)) - delay) * (rtts.length < 8 ? 0.5 : 0.05);   // settles, then moves slowly
+        ewmaP = 0.85 * ewmaP + 0.15 * (o.period_ms || 90);
+        shownQ.push({ due: t0 + delay, args });
+      }
+    } catch (e) { if (live) { live = false; mode(); } engineErr = String(e.message || e); await startReplay(); }
     finally { inflight--; }
   }
-  function pump() { if (live || replay == null) while (inflight < 2 && !replaying) requestFrame(); }
+  function pump() {
+    if (CLASSIC) { if (live || replay == null) while (inflight < 2 && !replaying) requestFrame(); return; }
+    const now = performance.now();
+    if ((live || replay == null) && !replaying && now >= nextReq && inflight < INFLIGHT) { requestFrame(); nextReq = Math.max(nextReq + ewmaP, now - ewmaP); }
+  }
+  function showDue(now) {                          // present the newest reply whose time has come (older ones that are late are skipped)
+    if (CLASSIC || !shownQ.length) return; shownQ.sort((a, b) => a.due - b.due); let item = null;
+    while (shownQ.length && shownQ[0].due <= now) item = shownQ.shift();
+    if (item) present(...item.args);
+  }
   function mode() { $('mode').className = live ? 'live' : ''; $('mode').querySelector('span').textContent = live ? 'live from the plate' : 'recorded run'; }
 
   // offline: replay a recorded session frame by frame (the metal's own numbers, as they came back)
@@ -235,11 +261,11 @@
       fr.meta.drones.forEach(([al, h], k) => { DRONES[k].alive = !!al; DRONES[k].hit = h; });
       if (fr.meta.ping) pendingPing = true;
       present(fr.meta, fr.y, fr.exact, fr.clicks, fr.periods, fr.bad_periods, fr.rows_per_period);
-      const nx = replay.frames[ri % replay.frames.length]; setTimeout(step, Math.max(120, Math.min(800, (nx.ts - fr.ts) * 1000 || 250)));
+      const nx = replay.frames[ri % replay.frames.length]; setTimeout(step, Math.max(40, Math.min(800, (nx.ts - fr.ts) * 1000 || 250)));
     };
     step(); setTimeout(probe, 8000);
   }
-  async function probe() { try { const r = await fetch(ENGINE + '/health'); if (r.ok) { live = true; replaying = false; mode(); pump(); return; } } catch (e) {} setTimeout(probe, 8000); }
+  async function probe() { try { const r = await fetch(ENGINE + '/health'); if (r.ok) { live = true; replaying = false; engineErr = ''; mode(); pump(); return; } } catch (e) {} setTimeout(probe, 8000); }
 
   // ---------------- clock ----------------
   let clock = 0, lastT = performance.now();
@@ -251,7 +277,7 @@
     if (live && auto && !REDUCED) { for (const d of DRONES) { const dx = d.pos[0] - me.x, dz = d.pos[1] - me.z, a = Math.atan2(dx, dz) - me.th, ad = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
       const inView = d.alive && ad < 0.6 && Math.hypot(dx, dz) < 9 && sees(me.x, me.z, d.pos[0], d.pos[1]); d.seen = inView ? (d.seen || 0) + dt : 0;
       if (d.alive && ad < 0.06 && Math.hypot(dx, dz) < 4.5 && d.seen > 3.5 && clock - lastPing > 4) { pendingPing = true; lastPing = clock; } } }   // let it come close first
-    pump();
+    showDue(now); pump();
   }
   let lastPing = -9;
 

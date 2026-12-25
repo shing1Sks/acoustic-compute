@@ -52,7 +52,7 @@ def test_render_frames_error():
         errs.append(np.sqrt(((y - e)[keep] ** 2).sum() / (e[keep] ** 2).sum()))
     assert np.median(errs) < 0.08, np.median(errs)
     fps = (len(fr) - 1) / (fr[-1]['ts'] - fr[0]['ts'])
-    assert 1.5 < fps < 5, fps
+    assert 8 < fps < 16, fps                     # the fast schedule: two readings per click train, points 5 ms apart
 
 
 def test_voice_all_digits_match_twin():
