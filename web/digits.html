@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The plate reads digits</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="brand/brand.css">
+<style>
+  main { position:absolute; inset:0; padding:7vh 4.5vw 5vh; display:grid; grid-template-columns: auto auto 1fr; align-items:center; gap:5vw; }
+  #pad { display:grid; grid-template-columns:repeat(8, 1fr); gap:4px; width:min(34vw, 62vh); aspect-ratio:1; touch-action:none; cursor:crosshair; }
+  #pad i { display:block; border-radius:3px; background:rgba(233,241,243,.06); transition:background .12s; }
+  #answer { text-align:center; min-width:16vw; }
+  #guess { font:400 clamp(150px, 19vw, 420px)/.85 var(--serif); letter-spacing:-.03em; color:var(--pearl); }
+  #guess.wait { color:#24333b; }
+  #label { font:italic 400 clamp(24px, 2.3vw, 50px)/1.1 var(--serif); color:var(--mute); margin-top:1.5vh; }
+  #bars { display:grid; gap:1.1vh; }
+  .bar { display:grid; grid-template-columns: 2.2ch 1fr; align-items:center; gap:1.2vw; font:300 clamp(18px, 1.8vw, 40px)/1 var(--mono); color:var(--mute); }
+  .bar b { display:block; height:clamp(14px, 2.4vh, 30px); border-radius:6px; background:rgba(233,241,243,.14); width:0; transition:width .35s cubic-bezier(.2,.8,.2,1), background .35s; }
+  .bar.top { color:var(--pearl); } .bar.top b { background:var(--glow); box-shadow:0 0 1.4em rgba(42,255,213,.35); }
+  #foot { position:absolute; left:4.5vw; bottom:3.2vh; font:300 clamp(13px, 1.05vw, 22px)/1.4 var(--mono); color:var(--mute); }
+  #hint { position:absolute; right:4.5vw; bottom:3.2vh; font:300 clamp(13px, 1.05vw, 22px)/1.4 var(--mono); color:var(--mute); text-align:right; }
+</style>
+</head>
+<body>
+<canvas id="water" aria-hidden="true"></canvas><div class="veil"></div>
+<main>
+  <div id="pad" aria-label="An 8 by 8 digit. Draw on it with the mouse."></div>
+  <div id="answer" aria-live="polite"><div id="guess" class="wait">·</div><div id="label">the plate's answer</div></div>
+  <div id="bars"></div>
+</main>
+<div id="foot"></div>
+<div id="hint">draw a digit · C clears · N next test digit</div>
+<div id="mode"><b></b><span>recorded run</span></div>
+<script type="module" src="brand/brand.js"></script>
+<script src="digits.js"></script>
+</body>
+</html>
