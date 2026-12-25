@@ -23,6 +23,9 @@ POST /frame {"rows": [[v1, w1, v2, w2, ...], ...]}  ->  {"y": [...], "exact": [.
   that click lands in the plate's echo (two echo taps whose sum is w), and the ear reads the sum at one instant. About 10 rows
   fit in one 94 ms click period; a sync click opens each period. "exact" is the laptop's own sum, returned only for checking.
 
+POST /frame {"slots": {"points": [[vx, vz], ...], "c": cos, "s": sin, "dt_ms": 4, "delta_ms": 0.5, "nclk": 3}}  ->  same reply
+  Faster frames: one click train per point read at two instants (x_cam at T, z_cam at T + delta), slots dt apart.
+
 POST /mul {"pairs": [[a, b], ...], "repeat": n}  ->  a x b for each pair (a, b scaled into -1..1), n readings averaged with
   the ++--++-- sign pattern so the leak from the previous reading cancels.
 POST /range {}  ->  every weight the echo taps can make (min, max, gaps).
@@ -74,14 +77,10 @@ def ocb(o, fr, ti, st):
     elif gen['mode'] == 'buffer':                                      # one prepared signal at an exact start sample (the voice)
         st, b = gen['buf']; rel = n - st; m = (rel >= 0) & (rel < len(b)); o[m, 0] = b[rel[m]]
     elif gen['mode'] == 'sched':
-        for st, sc in list(gen.get('frames', [])):
+        for st, buf in list(gen.get('frames', [])):                       # each frame's clicks were rendered once, when queued
             rel = n - st
-            if rel[-1] < 0 or rel[0] >= len(sc) * P: continue
-            qq = rel // P; ph = rel % P
-            for q in np.unique(qq):
-                if 0 <= q < len(sc):
-                    sel = qq == q
-                    for off, a in sc[q]: o[sel & (ph >= off) & (ph < off + 4), 0] = a
+            if rel[-1] < 0 or rel[0] >= len(buf): continue
+            m = (rel >= 0) & (rel < len(buf)); o[m, 0] = buf[rel[m]]
     elif gen['mode'] == 'tones':
         t = n / SR
         if gen['aa']: o[:, 0] = gen['aa'] * np.sin(2 * np.pi * gen['fa'] * t)
@@ -213,6 +212,12 @@ SYNC_AMP, AMAX, ROW0, ROWDT = 0.5, 0.8, int(0.016 * SR), int(0.008 * SR)
 SYNC_PAT = (0,)                                                          # one sync click opens each period (as originally)
 SWIN = 64                                                                # searched in a small window; only tiny drifts are followed
 ROWS_PER_PERIOD = (P - int(0.004 * SR) - ROW0) // ROWDT + 1
+def click_find(x, e, win=24):
+    """Where the click expected at sample e of x really landed, and how strong it is. Matched against the twin's own
+    direct response (signed), so a two-lobed click can't make it jump between lobes."""
+    tpl = twin_ref['h'][T0 - 4:T0 + 14]; tpl = tpl / np.linalg.norm(tpl)
+    lo = max(0, e - win - 4); seg = x[lo:e + win + 14]
+    c = np.correlate(seg, tpl, mode='valid'); k = int(np.argmax(c)); return lo + k + 4 - e, float(c[k])
 def render_prepare():
     if 'h' not in twin_ref or time.time() - twin_ref['at'] > 900: op_twin()
     if RENDER.get('h_at') == twin_ref['at']: return
@@ -225,35 +230,73 @@ def pick(ws):
     if key in c: return c[key]
     used = []; out = []
     for w in ws:
-        for j in np.argsort(np.abs(RENDER['vals'] - w))[:400]:
+        for j in np.argsort(np.abs(RENDER['vals'] - w))[:400 if len(ws) < 5 else None]:   # long rows: search every pair (taps run short)
             a, b = int(RENDER['k1'][j]), int(RENDER['k2'][j])
             if all(abs(a - u) > 5 and abs(b - u) > 5 for u in used): used += [a, b]; out.append((a, b, float(RENDER['vals'][j]))); break
         else: raise RuntimeError('no echo taps left for this row')
     if len(c) > 2000: c.clear()
     c[key] = out; return out
-def queue_scheds(scheds):
+# ---------------- pair table: each echo pair's true weight, measured once (a calibration step, like the twin)
+# The twin predicts a pair's weight; the plate's real weight differs by a small, repeatable amount per pair. Measuring a fixed
+# set of pairs once, then using only good pairs with their measured values, removes that bias. Nothing is re-fitted during runs.
+PTAB = {}
+def pairtab_build(n=131, per=4, rep=12, a=0.8, chunk=192):
+    with render_lock: render_prepare()
+    vals, k1, k2 = RENDER['vals'], RENDER['k1'], RENDER['k2']; chosen = []
+    for w in np.linspace(-1.2, 1.45, n):
+        got = 0
+        for j in np.argsort(np.abs(vals - w))[:60]:
+            if j in chosen: continue
+            chosen.append(int(j)); got += 1
+            if got == per: break
+    sg = np.array([1.0 if (r // 2) % 2 == 0 else -1.0 for r in range(rep)])
+    meas = {}
+    for c0 in range(0, len(chosen), chunk // rep):
+        js = chosen[c0:c0 + chunk // rep]
+        rows = [[a * sg[r], float(vals[j])] for j in js for r in range(rep)]
+        forced = [[(int(k1[j]), int(k2[j]), float(vals[j]))] for j in js for r in range(rep)]
+        o = render_frame(rows, forced=forced)
+        if o['bad_periods']: o = render_frame(rows, forced=forced)               # a dropout: measure this chunk again once
+        Y = np.array(o['y']).reshape(len(js), rep) * sg[None, :] / a
+        for j, yv in zip(js, Y): meas[j] = (float(yv.mean()), float(yv.std()))
+    PTAB.clear()
+    PTAB.update(pairs={j: dict(k1=int(k1[j]), k2=int(k2[j]), twin=float(vals[j]), real=m, sd=sd) for j, (m, sd) in meas.items()}, at=time.time(), h_at=RENDER['h_at'])
+    good = [j for j, p in PTAB['pairs'].items() if abs(p['real'] - p['twin']) < 0.08 and p['sd'] < 0.08]
+    PTAB['good'] = good; PTAB['real'] = np.array([PTAB['pairs'][j]['real'] for j in good]); PTAB['key'] = [(PTAB['pairs'][j]['k1'], PTAB['pairs'][j]['k2']) for j in good]
+    out = dict(n=len(meas), good=len(good), pairs=[[j, p['twin'], p['real'], p['sd']] for j, p in PTAB['pairs'].items()])
+    out['run'] = save('pairtab', out); return out
+def pick_tab(w, variant=0):
+    """A good table pair whose measured weight is closest to w; variant picks the 2nd, 3rd... closest (bias diversity)."""
+    order = np.argsort(np.abs(PTAB['real'] - w))[:3]; i = int(order[variant % len(order)])
+    k1, k2 = PTAB['key'][i]; return [(k1, k2, float(PTAB['real'][i]))]
+def queue_scheds(scheds, Pf=None):
     """Queue periods of clicks right after whatever is already queued (frames play back to back)."""
-    start = max(oc[0] + 1024, RENDER['end']); RENDER['end'] = start + len(scheds) * P
-    live = [f for f in gen.get('frames', []) if f[0] + len(f[1]) * P > oc[0]]
-    gen['frames'] = live + [(start, scheds)]; gen['mode'] = 'sched'; return start
+    Pf = Pf or P
+    buf = np.zeros(len(scheds) * Pf, np.float32)                      # the frame as audio: 4-sample clicks, later clicks overwrite
+    for q, sc in enumerate(scheds):
+        for off, a in sc: buf[q * Pf + off:q * Pf + off + 4] = a
+    start = max(oc[0] + 1024, RENDER['end']); RENDER['end'] = start + len(buf)
+    live = [f for f in gen.get('frames', []) if f[0] + len(f[1]) > oc[0]]
+    gen['frames'] = live + [(start, buf)]; gen['mode'] = 'sched'; return start
 def render_calibrate():
     """Absolute ear latency (one lone click), then one gain for the session (30 known sums)."""
     gen['mode'] = 'idle'; gen['frames'] = []; RENDER['end'] = 0; time.sleep(0.6)   # let earlier clicks (e.g. the twin's) drain
     start = queue_scheds([[(0, AMAX)]]); x = grab(start, start + int(0.6 * SR))
-    k = int(np.argmax(np.abs(x)))
-    if np.abs(x[k]) < 8 * np.median(np.abs(x)): raise RuntimeError('sync click not heard: check the ear')
-    RENDER.update(L=k, g=1.0)
+    k0 = int(np.argmax(np.abs(x)))
+    if np.abs(x[k0]) < 8 * np.median(np.abs(x)): raise RuntimeError('sync click not heard: check the ear')
+    d, _ = click_find(x, k0, win=8); k = k0 + d                          # the click's true position, by its shape
+    RENDER.update(L=k, g=1.0); RENDER.pop('sync_ref', None)
     cal = [list(r) for r in np.random.default_rng(7).uniform(-1, 1, (30, 4))]
     o = _render(cal); y, e = np.array(o['y']), np.array(o['exact'])
     RENDER['g'] = float(y @ e / (e @ e)); RENDER['g_at'] = RENDER['h_at']
     if not 0.6 < RENDER['g'] < 2.5:                                         # a disturbed calibration: measure again once
         o = _render(cal); y, e = np.array(o['y']), np.array(o['exact']); RENDER['g'] = float(RENDER['g'] * (y @ e / (e @ e)))
-def render_frame(rows, trace=False):
+def render_frame(rows, trace=False, forced=None):
     with render_lock:
         render_prepare()
         if RENDER['L'] is None or RENDER.get('g_at') != RENDER['h_at']: render_calibrate()
-    return _render(rows, trace=trace)
-def _render(rows, trace=False):                                          # the gain is calibrated once at start and left alone
+    return _render(rows, trace=trace, forced=forced)
+def _render(rows, trace=False, forced=None):                                          # the gain is calibrated once at start and left alone
     rows = list(rows)
     with render_lock:
         if RENDER['L'] is None: render_calibrate()                         # another frame found the lock lost: re-measure first
@@ -262,7 +305,7 @@ def _render(rows, trace=False):                                          # the g
         for r, row in enumerate(rows):
             q, j = divmod(r, ROWS_PER_PERIOD)
             if j == 0: scheds.append([(o, SYNC_AMP) for o in SYNC_PAT])
-            T = ROW0 + j * ROWDT; vs = np.clip(np.array(row[0::2], float), -1, 1); ws = np.clip(np.array(row[1::2], float), -1, 1); pk = pick(list(ws))
+            T = ROW0 + j * ROWDT; vs = np.clip(np.array(row[0::2], float), -1, 1); ws = np.clip(np.array(row[1::2], float), -1, 1); pk = forced[r] if forced is not None else pick(list(ws))
             rc = []
             for v, (a, b, wq) in zip(vs, pk):
                 for k in (a, b): scheds[q].append((T - (k - T0), float(AMAX * v))); rc.append((T - (k - T0), float(AMAX * v)))
@@ -272,14 +315,16 @@ def _render(rows, trace=False):                                          # the g
         t0 = time.time(); start = queue_scheds(scheds); L = RENDER['L']; gain = AMAX * RENDER['peak'] * RENDER.get('g', 1.0)
     x = grab(start + L - SWIN, start + L + len(scheds) * P + SWIN)        # wait for the ear, outside the lock: frames overlap
     sync = []                                                              # each period's sync click: where it landed, how loud
-    for q in range(len(scheds)):                                           # find each period's sync click near where it should be
-        e = SWIN + q * P; s_ = e - 24 + int(np.argmax(np.abs(x[e - 24:e + 24]))); sync.append((s_ - e, float(abs(x[s_]))))
+    for q in range(len(scheds)):                                           # find each period's sync click near where it should be (by shape)
+        sync.append(click_find(x, SWIN + q * P))
     slip = int(np.median([d for d, _ in sync])); amp = float(np.median([a for _, a in sync]))
-    bad = [q for q, (d, a) in enumerate(sync) if abs(d - slip) > 1 or a < 0.6 * amp]   # a dropout or a shifted period: do not trust its sums
+    ref = RENDER.get('sync_ref') or amp; RENDER.setdefault('sync_ref', amp)       # how strong a sync click was when the lock was fresh
+    bad = [q for q, (d, a) in enumerate(sync) if abs(d - slip) > 1 or a < 0.6 * max(amp, 0.5 * ref)]   # a dropout or a shifted period: do not trust its sums
+    sure = amp > 0.7 * ref and not bad                                       # follow drift only on confident sync clicks
     ys, slips = [], []
     for q, T in reads:
         s = SWIN + q * P + sync[q][0]; slips.append(sync[q][0]); ys.append(float(x[s + T] / gain))
-    if 0 < abs(slip) < 6: RENDER['L'] = L + slip                          # follow small drift only
+    if sure and 0 < abs(slip) < 6: RENDER['L'] = L + slip                 # follow small drift only, and only when sure
     tr = None
     if trace and reads:                                                    # the ear's own recording around the first reading
         q0, T0r = reads[0]; s0 = SWIN + q0 * P + sync[q0][0] + T0r; pre, post = int(0.0034 * SR), int(0.0008 * SR)
@@ -289,10 +334,130 @@ def _render(rows, trace=False):                                          # the g
     clicks = [[round((q * P + o) / SR * 1000, 3), round(a, 3)] for q, sc in enumerate(scheds) for o, a in sc]
     return dict(y=ys, exact=exact, quant=quant, periods=len(scheds), ms=round(1000 * (time.time() - t0), 1), slip=slip, g=RENDER.get('g', 1.0), clicks=clicks,
                 bad_periods=bad, rows_per_period=ROWS_PER_PERIOD, sync=[[d, round(a, 5)] for d, a in sync], trace=tr)
+# ---------------- slots (faster frames): one click train per camera point, read at two instants
+# Each point's inputs vx, vz go in as a few signed clicks (signs only: the laptop still multiplies nothing). Their offsets are
+# picked so that the summed echoes give x_cam = vx c - vz s at instant T and z_cam = vx s + vz c at T + delta, while staying
+# small on the next slots' readings (spill). Slots are dt apart instead of the 8 ms rows, and each click train serves two sums.
+SLOT = {}
+def slot_prepare(dt, delta, nclk):
+    import itertools
+    from scipy.spatial import cKDTree
+    key = (RENDER['h_at'], dt, delta, nclk)
+    if SLOT.get('key') == key: return False
+    h, peak = RENDER['h'], RENDER['peak']
+    def H(o):
+        o = np.asarray(o); ok = (o >= -T0) & (o < len(h) - T0); return np.where(ok, h[np.clip(T0 + o, 0, len(h) - 1)], 0.0) / peak
+    taps = np.arange(10, min(144, dt - 8))
+    if nclk >= 3: taps = taps[::3]
+    C = np.array([c for c in itertools.combinations(taps, nclk) if min(np.diff(c)) >= 6])
+    sgs = np.array([g for g in itertools.product([1, -1], repeat=nclk)])
+    F, O, G = [], [], []
+    for g in sgs:
+        w0 = (H(C) * g).sum(1); w1 = (H(C + delta) * g).sum(1)
+        sp = np.stack([(H(C + m * dt + d) * g).sum(1) for m in (1, 2, 3) for d in (0, delta)], 1)
+        F.append(np.c_[w0, w1, sp]); O.append(C); G.append(np.repeat(g[None, :], len(C), 0))
+    F, O, G = np.vstack(F), np.vstack(O), np.vstack(G)
+    SLOT.update(key=key, F=F, offs=O, signs=G, spill=np.linalg.norm(F[:, 2:], axis=1), tree=cKDTree(F[:, :2])); return True
+def slot_frame(points, c, s, dt_ms=4.0, delta_ms=0.5, nclk=3, lam=4.0):
+    with render_lock:
+        render_prepare()
+        dt, delta = int(round(dt_ms * SR / 1000)), int(round(delta_ms * SR / 1000))
+        if slot_prepare(dt, delta, int(nclk)): RENDER['L'] = None             # heavy table build may have made the sound card skip
+        if RENDER['L'] is None or RENDER.get('g_at') != RENDER['h_at']: render_calibrate()
+        R0 = int(0.010 * SR)                                              # first slot 10 ms after the sync click (its ring is ~0.5% by then)
+        per = max(1, len(points)); Pf = R0 + (per - 1) * dt + delta + int(0.0065 * SR)   # one period per frame, as long as it needs
+        if knob_state: set_knobs([])
+        scheds, reads, exact = [], [], []
+        occ = np.zeros(Pf + 16, bool)                                     # samples already taken by a click (+-4): no overlaps
+        def take(t): occ[max(0, t - 4):t + 5] = True
+        for p, (vx, vz) in enumerate(points):
+            q, j = divmod(p, per)
+            if j == 0: scheds.append([(o, SYNC_AMP) for o in SYNC_PAT]); [take(o) for o in SYNC_PAT]
+            T = R0 + j * dt
+            for v, w in ((float(np.clip(vx, -1, 1)), (c, s)), (float(np.clip(vz, -1, 1)), (-s, c))):
+                d, idx = SLOT['tree'].query(w, k=120)
+                cand = idx[np.argsort(d ** 2 + lam * SLOT['spill'][idx] ** 2)]
+                TS = T - SLOT['offs'][cand]                                   # click samples of every candidate
+                free = ~occ[TS].any(1)
+                jx = cand[int(np.argmax(free))] if free.any() else cand[0]
+                ts = T - SLOT['offs'][jx]
+                for t, g in zip(ts, SLOT['signs'][jx]): scheds[q].append((int(t), float(AMAX * g * v))); take(int(t))
+            reads += [(q, T), (q, T + delta)]; exact += [vx * c - vz * s, vx * s + vz * c]
+        if not scheds: return dict(y=[], exact=[], periods=0, ms=0, slip=0, clicks=[], bad_periods=[], rows_per_period=2 * per, sync=[])
+        t0 = time.time(); start = queue_scheds(scheds, Pf); L = RENDER['L']; gain = AMAX * RENDER['peak'] * RENDER.get('g', 1.0)
+    x = grab(start + L - SWIN, start + L + len(scheds) * Pf + SWIN)
+    sync = []
+    for q in range(len(scheds)):
+        sync.append(click_find(x, SWIN + q * Pf))
+    slip = int(np.median([dd for dd, _ in sync])); amp = float(np.median([a for _, a in sync]))
+    ref = RENDER.get('sync_ref') or amp; RENDER.setdefault('sync_ref', amp)
+    bad = [q for q, (dd, a) in enumerate(sync) if abs(dd) > 5 or a < 0.6 * ref]
+    ys = [float(x[SWIN + q * Pf + sync[q][0] + T] / gain) for q, T in reads]
+    if not bad and amp > 0.7 * ref and 0 < abs(slip) < 6: RENDER['L'] = L + slip   # follow small drift only, and only when sure
+    RENDER['last'] = time.time()
+    clicks = [[round((q * P + o) / SR * 1000, 3), round(a, 3)] for q, sc in enumerate(scheds) for o, a in sc]
+    return dict(y=ys, exact=exact, periods=len(scheds), ms=round(1000 * (time.time() - t0), 1), slip=slip, g=RENDER.get('g', 1.0), clicks=clicks,
+                bad_periods=bad, rows_per_period=2 * per, sync=[[dd, round(a, 5)] for dd, a in sync], trace=None, mode='slots', dt_ms=dt_ms, delta_ms=delta_ms, period_ms=round(Pf / SR * 1000, 2))
+
+# ---------------- blocks (capacity experiments): one click train with K inputs, read at R instants -> an R x K matrix times v
+# The general form of the slot trick: each input is sent as nclk signed clicks whose echoes give its R wanted weights at the
+# R readings (T, T+delta, ...), and stay small on the next blocks' readings. Blocks are dt apart; one period per request.
+BLK = {}
+def blk_prepare(dt, delta, nclk, R):
+    import itertools
+    from scipy.spatial import cKDTree
+    key = (RENDER['h_at'], dt, delta, nclk, R)
+    if key in BLK: BLK['cur'] = BLK[key]; return False
+    h, peak = RENDER['h'], RENDER['peak']
+    def H(o):
+        o = np.asarray(o); ok = (o >= -T0) & (o < len(h) - T0); return np.where(ok, h[np.clip(T0 + o, 0, len(h) - 1)], 0.0) / peak
+    hi = min(144, dt - (R - 1) * delta - 8)                               # no click may land after an earlier block's reading
+    taps = np.arange(10, max(12, hi))
+    if nclk >= 3: taps = taps[::3]
+    C = np.array([c for c in itertools.combinations(taps, nclk) if nclk == 1 or min(np.diff(c)) >= 6])
+    F, O, G = [], [], []
+    for g in itertools.product([1, -1], repeat=nclk):
+        g = np.array(g); W = np.stack([(H(C + r * delta) * g).sum(1) for r in range(R)], 1)
+        sp = np.stack([(H(C + m * dt + r * delta) * g).sum(1) for m in (1, 2, 3) for r in range(R)], 1)
+        F.append(np.c_[W, sp]); O.append(C); G.append(np.repeat(g[None, :], len(C), 0))
+    F, O, G = np.vstack(F), np.vstack(O), np.vstack(G)
+    BLK[key] = dict(F=F, offs=O, signs=G, spill=np.linalg.norm(F[:, R:], axis=1), tree=cKDTree(F[:, :R]), R=R); BLK['cur'] = BLK[key]
+    return True                                                           # built now: the caller recalibrates before measuring
+def block_frame(blocks, dt_ms=5.0, delta_ms=0.5, nclk=3, lam=4.0):
+    with render_lock:
+        render_prepare()
+        R = len(blocks[0]['W']); dt, delta = int(round(dt_ms * SR / 1000)), int(round(delta_ms * SR / 1000))
+        if blk_prepare(dt, delta, int(nclk), R): RENDER['L'] = None            # heavy table build may have made the sound card skip
+        if RENDER['L'] is None or RENDER.get('g_at') != RENDER['h_at']: render_calibrate()
+        Bk = BLK['cur']
+        R0 = int(0.010 * SR); Pf = R0 + (len(blocks) - 1) * dt + (R - 1) * delta + int(0.0065 * SR)
+        sched, reads, exact, quant = [(o, SYNC_AMP) for o in SYNC_PAT], [], [], []
+        occ = np.zeros(Pf + 16, bool)
+        for o in SYNC_PAT: occ[max(0, o - 4):o + 5] = True
+        for b, blk in enumerate(blocks):
+            T = R0 + b * dt; v = np.clip(np.array(blk['v'], float), -1, 1); W = np.array(blk['W'], float); got = np.zeros(R)
+            for i in range(len(v)):
+                d, idx = Bk['tree'].query(W[:, i], k=200)
+                cand = idx[np.argsort(d ** 2 + lam * Bk['spill'][idx] ** 2)]
+                free = ~occ[T - Bk['offs'][cand]].any(1)
+                jx = cand[int(np.argmax(free))] if free.any() else cand[0]
+                for t, g in zip(T - Bk['offs'][jx], Bk['signs'][jx]):
+                    sched.append((int(t), float(AMAX * g * v[i]))); occ[max(0, int(t) - 4):int(t) + 5] = True
+                got += v[i] * Bk['F'][jx, :R]
+            for r in range(R): reads.append(T + r * delta)
+            exact += list(W @ v); quant += list(got)
+        t0 = time.time(); start = queue_scheds([sched], Pf); L = RENDER['L']; gain = AMAX * RENDER['peak'] * RENDER.get('g', 1.0)
+    x = grab(start + L - SWIN, start + L + Pf + SWIN)
+    dd, amp = click_find(x, SWIN); ref = RENDER.get('sync_ref') or amp
+    bad = abs(dd) > 5 or amp < 0.6 * ref
+    if not bad and amp > 0.7 * ref and 0 < abs(dd) < 6: RENDER['L'] = L + dd
+    ys = [float(x[SWIN + dd + T] / gain) for T in reads]
+    return dict(y=ys, exact=exact, quant=quant, bad=bool(bad), period_ms=round(Pf / SR * 1000, 2), clicks=len(sched), R=R, K=len(blocks[0]['v']), sync=[dd, amp, ref])
+
 def log_frame(meta, rows, out):
     """Every rendered frame goes to one JSONL per session (runs/<start>_render.jsonl): the recorded run replays from it."""
     if 'log' not in RENDER: RENDER['log'] = os.path.join(RUNS, time.strftime('%Y%m%d-%H%M%S') + '_render.jsonl')
-    with open(RENDER['log'], 'a') as f: f.write(json.dumps(dict(ts=time.time(), meta=meta, rows=rows, y=out['y'], exact=out['exact'], clicks=out['clicks'], bad_periods=out['bad_periods'], rows_per_period=out['rows_per_period'], sync=out['sync'])) + '\n')
+    with open(RENDER['log'], 'a') as f: f.write(json.dumps(dict(ts=time.time(), meta=meta, rows=rows, y=out['y'], exact=out['exact'], clicks=out['clicks'], bad_periods=out['bad_periods'], rows_per_period=out['rows_per_period'], sync=out['sync'], period_ms=out.get('period_ms'))) + '\n')
 
 # ---------------- the voice: the plate says a digit, computed in two passes (codes from ../voice, see voice/NOTES.md)
 VOICE = {}
@@ -387,12 +552,28 @@ class H(BaseHTTPRequestHandler):
             else:
                 try:
                     sg = np.array([1.0 if (r // 2) % 2 == 0 else -1.0 for r in range(rep)])   # ++--++--: the leak from the previous reading cancels in the average
-                    o = render_frame([[float(a) * sg[r], float(b)] for a, b in pairs for r in range(rep)], trace=True)
+                    use_tab = bool(req.get('table', True)) and bool(PTAB.get('good')); div = bool(req.get('diverse', True))
+                    forced = [pick_tab(float(b), (r // 2) if div else 0) for a, b in pairs for r in range(rep)] if use_tab else None
+                    o = render_frame([[float(a) * sg[r], float(b)] for a, b in pairs for r in range(rep)], trace=True, forced=forced)
                     Y = np.array(o['y']).reshape(len(pairs), rep) * sg[None, :]; o['exact'] = (np.array(o['exact']).reshape(len(pairs), rep) * sg[None, :]).ravel().tolist(); o['y'] = Y.mean(1).tolist(); o['spread'] = (Y.std(1) if rep > 1 else np.zeros(len(pairs))).tolist(); o['exact'] = o['exact'][::rep]
-                    taps = [[[round((k - T0) / SR * 1000, 4), round(float(RENDER['h'][k] / RENDER['peak']), 4)] for k in pick([float(b)])[0][:2]] for a, b in pairs]
+                    taps = [[[round((k - T0) / SR * 1000, 4), round(float(RENDER['h'][k] / RENDER['peak']), 4)] for k in (pick_tab(float(b))[0][:2] if use_tab else pick([float(b)])[0][:2])] for a, b in pairs]
                     hw = RENDER['h'][T0 + 10:T0 + 144] / RENDER['peak']
                     code, body = 200, dict(y=o['y'], exact=o['exact'], spread=o['spread'], repeat=rep, taps=taps, h=[round(float(v), 4) for v in hw], h_t0_ms=round(10 / SR * 1000, 4), h_dt_ms=round(1000 / SR, 5),
                                            noise=0.018, ms=o['ms'], bad=bool(o['bad_periods']), trace=o['trace'])
+                except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
+            self.send_response(code); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(json.dumps(body).encode()); return
+        if self.path.startswith('/pairtab'):                                # measure the pair table once (about a minute of clicks)
+            if busy[0] is not None: code, body = 409, dict(busy=busy[0])
+            else:
+                try: n = int(self.headers.get('Content-Length', 0)); req = json.loads(self.rfile.read(n) or b'{}'); code, body = 200, pairtab_build(**{k: v for k, v in req.items() if k in ('n', 'per', 'rep')})
+                except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
+            self.send_response(code); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(json.dumps(body).encode()); return
+        if self.path.startswith('/blocks'):                                 # capacity experiments: R x K matrix per click train
+            if busy[0] is not None: code, body = 409, dict(busy=busy[0])
+            else:
+                try:
+                    n = int(self.headers.get('Content-Length', 0)); req = json.loads(self.rfile.read(n) or b'{}')
+                    code, body = 200, block_frame(req['blocks'], float(req.get('dt_ms', 5)), float(req.get('delta_ms', 0.5)), int(req.get('nclk', 3)), float(req.get('lam', 4)))
                 except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
             self.send_response(code); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(json.dumps(body).encode()); return
         if self.path.startswith('/range'):                                  # what the plate can multiply by: every reachable weight
@@ -407,7 +588,9 @@ class H(BaseHTTPRequestHandler):
             if busy[0] is not None: code, body = 409, dict(busy=busy[0])
             else:
                 try:
-                    code, body = 200, render_frame(req.get('rows', []))
+                    sl = req.get('slots')
+                    if sl: code, body = 200, slot_frame(sl['points'], float(sl['c']), float(sl['s']), float(sl.get('dt_ms', 4.0)), float(sl.get('delta_ms', 0.5)), int(sl.get('nclk', 3)), float(sl.get('lam', 4.0)))
+                    else: code, body = 200, render_frame(req.get('rows', []))
                     if req.get('meta') is not None: log_frame(req['meta'], req.get('rows', []), body)
                 except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
             self.send_response(code); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers()
@@ -422,8 +605,8 @@ class H(BaseHTTPRequestHandler):
 def main():
     global pico
     pico = open_port(); run(pico, 'alloff()'); run(pico, 'import machine')
-    o = sd.OutputStream(device=OUT, samplerate=SR, channels=2, dtype='float32', callback=ocb)
-    i = sd.InputStream(device=IN, samplerate=SR, channels=1, dtype='float32', callback=icb)
+    o = sd.OutputStream(device=OUT, samplerate=SR, channels=2, dtype='float32', callback=ocb, latency='high')   # a larger safety buffer: no stutter under load
+    i = sd.InputStream(device=IN, samplerate=SR, channels=1, dtype='float32', callback=icb, latency='high')
     o.start(); i.start(); load_basis()
     try:
         from devs import find

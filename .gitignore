@@ -7,3 +7,7 @@ engine/runs/
 # outputs the sim checks and simulations regenerate
 sim/*.json
 sim/figs/
+# engine console output
+engine/*.log
+# private review notes from the paper viewer
+paper/notes.json
