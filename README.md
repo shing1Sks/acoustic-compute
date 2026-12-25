@@ -8,10 +8,11 @@ This is a 30 × 30 cm aluminium sheet with 24 piezo discs glued to it. One disc 
 laptop's headphone output, and another is read as an "ear" through the laptop's mic input. A Raspberry Pi Pico
 flips 74HC4066 analog switches that choose which discs are in the circuit. The laptop plays a click, the
 echoes ring through the metal, and the ear is read at one exact instant. That one reading is a weighted sum,
-added up by the plate. With it the plate multiplies two numbers, does small matrix-vector products, runs
-the camera maths of a tiny Doom-style game every frame, and speaks the digits one to ten through a two-pass
-network. It is slow and a few percent off, but the sums really happen in the metal. Everything below was
-measured on one build.
+added up by the plate. With it the plate multiplies two numbers (median error 0.78%, all within 2%), does
+matrix-vector products at up to about 2,500 chosen multiply-adds a second, runs the camera maths of a small
+Doom-like game at 11 frames a second, and speaks the digits one to ten through a two-pass network. It is slow
+next to a real GPU, but the sums really happen in the metal. Everything below was measured on one build; how
+far it can go is in [docs/CAPACITY.md](docs/CAPACITY.md).
 
 <p align="center"><img src="docs/media/game.gif" alt="The game, rendered with the plate doing the camera rotation every frame" width="640"></p>
 
@@ -39,8 +40,15 @@ pattern and calibrate-once.
 ## What it can do (measured)
 
 **Calculation: a × b (the multiply page, `POST /mul`).** a sets how loud a click is. b sets where the click lands in the
-echo, using two echo taps that add up to b. The answer is 12 readings averaged. In the recorded run shipped
-here (30 products):
+echo, using two echo taps that add up to b. Measured on 25 Dec over 30 products (times tables, 9 × 9, 99 × 99,
+decimals):
+
+- 12 readings averaged: median error 2.0%, worst 8.8%.
+- With the **pair table** (each echo pair's real weight, measured once with `POST /pairtab`): median 1.0%, worst 4.2%.
+- With the pair table, 24 readings and b scaled into 0.73–1.45: **median 0.78%, every product within 2.0%**
+  (9 × 9 → 80.16).
+
+The calculator page replays an earlier recorded run (22 Dec, 12 readings, no pair table):
 
 <div align="center">
 
@@ -66,14 +74,20 @@ gap between neighbours is 0.0085 and the median gap is 0.0002. One single-shot r
 0.018 of full scale.
 
 **The game (`render.html`, `POST /frame`).** The camera rotation, `x·cos t − z·sin t` and
-`x·sin t + z·cos t`, is computed by the plate for 20–44 sums every frame. The laptop subtracts the player's
+`x·sin t + z·cos t`, is computed by the plate for 20–40 sums every frame. The laptop subtracts the player's
 position, does the perspective divide and draws the pixels.
 
-- In the recorded run: 154 frames in 75 s (about 2 fps), with a median frame error of 6.3% and 90% of frames
-  under 8.6%.
-- The 21 Dec runs in `engine/DESIGN.md` reported 2.5–4 fps and a median error of 4.9–6%.
-- About 1% of frames are hit by a sound-card dropout. The sync click catches these, and the page holds the
-  last good value.
+- **11 frames a second.** Each camera point is one click train read twice (x at instant T, z 0.5 ms later),
+  points sit 5 ms apart, and each frame is exactly as long as it needs. The recorded run shipped here: 830
+  frames in 75 s, none flagged; each number misses by a median of 0.032 (on the −1..1 scale), and a wall corner
+  lands a median 0.23 m from where it should be.
+- `render.html?classic` runs the original schedule (one row per output, 8 ms apart): 2–3 fps.
+- If a sound-card dropout hits a frame, its sync click catches it and the page holds the last good value.
+
+**Digit reading (`digits.html`, `engine/plate_infer.py`).** A small neural network (64 → 16 → 10) reads
+handwritten 8 × 8 digits, with both layers' multiply-adds done by the plate: 96.0% of 150 test digits, against
+99.3% for the same network on the laptop. About 1,170 multiply-adds per digit in 0.43 s of clicks. Details in
+[docs/CAPACITY.md](docs/CAPACITY.md).
 
 **Digit TTS (`voice.html`, engine op `say`).** Each digit is computed in two passes through the plate.
 

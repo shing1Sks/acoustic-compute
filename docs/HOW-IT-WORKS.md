@@ -59,6 +59,31 @@ that period is flagged, and the pages hold the last good value. There is no auto
 pilot signal and no re-fitting during a run. If the twin is more than 15 minutes old when a new job
 starts, the engine measures all three again.
 
+## Faster: many sums from one click train
+
+A click reaches every later reading, with whatever weight the echo has at that delay. So one click train can be
+read more than once. For the game, each camera point's two inputs (dx, dz) go in as three signed clicks each. The
+click times are picked so that the reading at T is `dx·cos − dz·sin` and the reading 0.5 ms later is
+`dx·sin + dz·cos`. They are also picked so that their ringing stays small at the next point's readings, which
+lets points sit 5 ms apart instead of 8 ms per row. Each frame is one period, exactly as long as it needs. This
+took the game from 2–3 to 11 frames a second.
+
+In general, a block of K inputs read at R instants computes an R × K matrix times a vector (`POST /blocks`). How
+far that goes, at what accuracy, is in [CAPACITY.md](CAPACITY.md).
+
+## The pair table
+
+The twin predicts each echo pair's weight, but the plate's real weight differs by a small amount, the same every
+time. Averaging can't remove it. So the engine measures the real weight of about 520 pairs once (`POST /pairtab`,
+about a minute) and from then on uses those values, skipping pairs that are off or noisy. The 12 readings of a
+product use the three best pairs in turn, so any leftover bias averages out. It halves the calculator's error.
+
+## Finding the sync click
+
+Each period's sync click is found by matching its full measured shape, not its loudest sample. On this build its
+response has two lobes of nearly equal size, 3 samples apart, and taking the loudest sample made the timing jump
+between them. Drift is only followed when the match is strong.
+
 ## The voice: a two-layer network
 
 Each digit is stored as a code of about 9,500 numbers per second, on a fixed, irregular click grid.
