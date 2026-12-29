@@ -1,0 +1,6 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent}#c{width:1920px;height:1080px;display:block}</style></head>
+<body><canvas id="c"></canvas><script src="brand/plate3d.js"></script>
+<script>
+// film render: the metal plate turning; time is stepped by the caller through PLATE3D.renderAt(ms)
+PLATE3D.mount(document.getElementById('c'), { manual: true, cam: t => ({ yaw: -1.25 + t * 0.42, el: 0.46 - t * 0.025, R: 40 - t * 0.9, fov: 0.7, at: [0, -1.4, 0] }) });
+</script></body></html>

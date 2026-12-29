@@ -194,7 +194,7 @@
     if (pendingPing) { pendingPing = false; ping = 1; window.POOL?.ring(0, 0, 'glow', .6); for (const d of DRONES) { const p = cam.get('d' + d.k); if (!p || !d.alive || p[1] < NEAR || p[1] > 13) continue;
       const sx = W / 2 + F * p[0] / p[1], r = F * (d.kind === 'fb' ? 0.6 : 0.5) / p[1]; if (Math.abs(sx - W / 2) < r + 2 && p[1] < zbuf[Math.round(W / 2)] + 0.5) { d.alive = false; d.hit = 1; d.back = clock + 9; } } }
     frameNo++; for (const d of DRONES) if (d.hurt > 0) d.hurt--;
-    draw(cam, showExact); strip(clicks, periods); window.POOL?.drop(Math.random() * 1.4 - .7, Math.random() * .8 - .4, .35, 'a'); dbg = { pts: cam.size, cols: zbuf.reduce((a, z) => a + (z < 1e8), 0), me: [me.x.toFixed(1), me.z.toFixed(1), me.th.toFixed(2)], ids: meta.ids.length };   // each frame the plate computed: a drop
+    draw(cam, showExact); strip(clicks, periods); window.POOL?.drop(Math.random() * 1.4 - .7, Math.random() * .8 - .4, .35, 'a'); window.PLATE3D?.click(1); dbg = { pts: cam.size, cols: zbuf.reduce((a, z) => a + (z < 1e8), 0), me: [me.x.toFixed(1), me.z.toFixed(1), me.th.toFixed(2)], ids: meta.ids.length };   // each frame the plate computed: a drop
     const now = performance.now(); times.push(now); while (times.length && now - times[0] > 4000) times.shift();
     (window.__ft ||= []).push(now); if (window.__ft.length > 600) window.__ft.shift();   // frame times, for checking smoothness
     if (times.length > 1) $('fps').textContent = ((times.length - 1) / ((now - times[0]) / 1000)).toFixed(1);
@@ -236,6 +236,9 @@
     } catch (e) { if (live) { live = false; mode(); } engineErr = String(e.message || e); await startReplay(); }
     finally { inflight--; }
   }
+  // a hidden or covered tab gets its timers slowed to about once a second; when the page is back in front, start the
+  // request clock and the display delay afresh instead of crawling back from the slowed-down numbers
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { rtts.length = 0; shownQ.length = 0; delay = 700; nextReq = 0; } });
   function pump() {
     if (CLASSIC) { if (live || replay == null) while (inflight < 2 && !replaying) requestFrame(); return; }
     const now = performance.now();
@@ -291,7 +294,7 @@
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd'].includes(k)) { keys.add(k); e.preventDefault(); }
     else if (k === ' ') { pendingPing = true; e.preventDefault(); } else if (k === 'x') toggleExact(); else if (k === 'f') document.documentElement.requestFullscreen?.(); });
   addEventListener('keyup', e => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
-  window.__render = { dbg: () => dbg, state: () => ({ live, inflight, replaying, fps: $('fps').textContent, err: $('foot').textContent, me: { ...me }, auto }), toggleExact };
+  window.__render = { dbg: () => dbg, state: () => ({ live, inflight, replaying, fps: $('fps').textContent, err: $('foot').textContent, me: { ...me }, auto, delay: Math.round(delay), ewmaP: Math.round(ewmaP), queued: shownQ.length, rtt: rtts.length ? Math.round(rtts[rtts.length - 1]) : 0 }), toggleExact };
   me.x = WAY[0][0]; me.z = WAY[0][1];
   live = true; mode(); placeBadge(); requestAnimationFrame(tick);
 })();

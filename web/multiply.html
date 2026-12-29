@@ -40,6 +40,7 @@
   #hint { position:fixed; left:4vw; bottom:1.6vh; z-index:3; font:400 clamp(11px, .85vw, 16px) var(--mono); color:var(--mute); opacity:0; transition:opacity .4s; }
   body.ui #hint { opacity:1; }
   body:not(.ui):not(.calc) { cursor:none; }
+  #plate { position:absolute; z-index:2; left:33vw; top:3vh; width:27vw; height:27vh; }
 </style>
 </head>
 <body>
@@ -69,6 +70,9 @@
 <div id="mode"><b></b><span>recorded run</span></div>
 <div id="hint">C: calculator. T: times tables. Space: pause. F: full screen.</div>
 <script type="module" src="brand/brand.js"></script>
+<canvas id="plate" aria-label="the plate, drawn live: a wave for every product it computes"></canvas>
+<script src="brand/plate3d.js"></script>
+<script>PLATE3D.mount(document.getElementById('plate'));</script>
 <script src="multiply.js"></script>
 </body>
 </html>

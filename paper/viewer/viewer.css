@@ -21,8 +21,18 @@ body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .bar-toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .bar button { background: #e8e8e8; color: #23262b; border: 0; border-radius: 5px; padding: 5px 12px; font: inherit; cursor: pointer; }
 
-/* desk: paper sheet + notes column */
-.wrap { display: grid; grid-template-columns: 794px 340px; gap: 28px; justify-content: center; padding: 28px 20px 120px; }
+body.embed .bar { display: none; }
+/* the write page: paper | copy with dictation boxes, one scroll */
+.wrap.write { display: grid; grid-template-columns: auto auto; gap: 14px; justify-content: center; align-items: start; padding: 16px 8px 120px; }
+.mirror .page { background: #fdfcf9; }
+.dict { position: absolute; z-index: 2; display: block; box-sizing: border-box; border: 1.5px dashed #c4bcab; border-radius: 4px; background: #fffef9; padding: 3px 6px;
+  font: inherit; font-size: 12.6px; line-height: 1.35; text-align: left; text-indent: 0; white-space: pre-wrap; overflow-y: auto; outline: none; }
+.dict:focus { border-style: solid; border-color: #d9a441; background: #fffbea; }
+.dict:empty::before { content: attr(data-ph); color: #c3bcae; font-style: italic; font-size: 11.5px; }
+.abstract .dict { margin-left: 0; margin-right: 0; }
+body.embed .pop { top: auto; }
+/* desk: the paper sheet, centred */
+.wrap { display: flex; justify-content: center; padding: 20px 12px 120px; }
 
 /* the paper, typeset like LaTeX */
 .paper { font-family: KaTeX_Main, "Latin Modern Roman", "Times New Roman", serif; font-size: 13.4px; line-height: 1.36;
@@ -78,35 +88,35 @@ body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 ::highlight(notes) { background-color: var(--note); }
 ::highlight(note-active) { background-color: var(--note-active); }
 
-/* notes column */
-.notes { position: relative; font-size: 14px; }
-.notes-head { font-weight: 600; font-size: 13px; text-transform: none; color: #3b3b3b; position: sticky; top: 52px; background: var(--desk); padding: 4px 0 6px; z-index: 5; }
-.notes-hint { color: #77716a; font-size: 13px; margin-bottom: 12px; }
-.cards { position: relative; }
-.card { position: absolute; left: 0; right: 0; background: #fff; border-radius: 8px; padding: 10px 12px 10px;
-  box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 4px 14px rgba(0,0,0,.06); border-left: 3px solid var(--note-active); transition: top .15s; }
-.card.active { box-shadow: 0 0 0 2px var(--note-active), 0 6px 18px rgba(0,0,0,.1); z-index: 3; }
-.card.resolved { opacity: .55; border-left-color: #9ac0a0; }
-.card.orphan { position: relative; margin-bottom: 10px; border-left-color: #c9a; }
-.card .quote { font-style: italic; color: #6a645c; font-size: 12.5px; margin-bottom: 6px; max-height: 3.2em; overflow: hidden; cursor: pointer; }
-.card textarea { width: 100%; border: 1px solid #e2ddd4; border-radius: 6px; padding: 6px 8px; font: 14px/1.4 system-ui, sans-serif; resize: vertical; min-height: 54px; }
-.card textarea:focus { outline: 2px solid #9fc7cc; border-color: transparent; }
-.card .reply { margin-top: 8px; padding: 7px 9px; background: #eef6f6; border-radius: 6px; font-size: 13.5px; white-space: pre-wrap; }
-.card .reply::before { content: "Claude: "; font-weight: 600; color: var(--accent); }
-.card .row { display: flex; gap: 10px; justify-content: space-between; align-items: center; margin-top: 7px; font-size: 12px; color: #8a847b; }
-.card .row button { background: none; border: 0; color: #5d7f84; cursor: pointer; font: inherit; padding: 0; }
-.card .row button.del { color: #a55; }
-.card .tag { font-size: 11px; color: #a5577a; margin-bottom: 4px; }
-
-.add-note { position: absolute; z-index: 30; background: #23262b; color: #fff; border: 0; border-radius: 6px; padding: 5px 10px; font: 600 13px system-ui, sans-serif; cursor: pointer; box-shadow: 0 3px 10px rgba(0,0,0,.25); }
+/* notes: a floating box under the selection or the noted passage */
+::highlight(note-replied) { background-color: transparent; text-decoration: underline dotted #2a8f86; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.bar-notes { color: #e8d48a; } .bar-notes a { color: #f0b8c8; }
+.pop { position: fixed; z-index: 40; width: 330px; background: #fff; border-radius: 9px; padding: 10px 12px;
+  box-shadow: 0 2px 6px rgba(0,0,0,.15), 0 12px 32px rgba(0,0,0,.14); border-top: 3px solid var(--note-active); font: 14px/1.4 system-ui, sans-serif; }
+.pop.resolved { border-top-color: #9ac0a0; }
+.pop textarea { width: 100%; border: 1px solid #e2ddd4; border-radius: 6px; padding: 6px 8px; font: 14px/1.4 system-ui, sans-serif; resize: vertical; }
+.pop textarea:focus { outline: 2px solid #9fc7cc; border-color: transparent; }
+.pop.view textarea { border-color: transparent; padding: 2px 22px 2px 0; resize: none; }
+.pop.view textarea:focus { outline: 1px solid #d9e9eb; }
+.pop .reply { margin-top: 6px; padding: 7px 9px; background: #eef6f6; border-radius: 6px; font-size: 13.5px; white-space: pre-wrap; }
+.pop .reply b { color: var(--accent); }
+.pop .waiting { margin-top: 4px; font-size: 12px; color: #a09a90; }
+.pop-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 7px; font-size: 11.5px; color: #8a847b; }
+.pop-row button, .pop .lost button { background: none; border: 0; color: #4f7b80; cursor: pointer; font: 600 12px system-ui, sans-serif; padding: 0 0 0 12px; }
+.pop-row button.del { color: #a55; }
+.pop.new .save { background: #23262b; color: #fff; border-radius: 5px; padding: 4px 12px; }
+.pop .x { position: absolute; top: 6px; right: 8px; background: none; border: 0; font-size: 18px; line-height: 1; color: #9a948b; cursor: pointer; }
+.pop .lost-head { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.pop .lost { border-top: 1px solid #eee; padding: 6px 0; font-size: 13px; } .pop .lost i { color: #7a746b; font-size: 12px; }
 
 @media print {
   @page { size: 794px 1123px; margin: 0; }
+  .paper { zoom: 1 !important; }
   html, body { background: #fff; }
-  .bar, .notes, .add-note { display: none !important; }
+  .bar, .pop { display: none !important; }
   .wrap { display: block; padding: 0; }
   .page { box-shadow: none; margin: 0; break-after: page; }
-  ::highlight(notes), ::highlight(note-active) { background-color: transparent; }
+  ::highlight(notes), ::highlight(note-active), ::highlight(note-replied) { background-color: transparent; }
   .paper .todo { display: none; }
   .paper figure { break-inside: avoid; }
   .paper h2, .paper h3 { break-after: avoid; }

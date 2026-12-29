@@ -1,10 +1,12 @@
-"""Local viewer for the paper: serves the viewer, paper.tex and figures, and keeps the side notes in notes.json.
-    python paper/serve.py        then open http://localhost:8841"""
+"""Local viewer for the paper: serves the viewer, paper.tex and figures, keeps the notes in notes.json, and the
+owner's own rough rewrite (the side-by-side /write page) in owner_draft.json.
+    python paper/serve.py        then open http://localhost:8841  (or /write for the side-by-side page)"""
 import json, os, sys, time, uuid
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NOTES = os.path.join(ROOT, 'notes.json')
+DRAFT = os.path.join(ROOT, 'owner_draft.json')    # the owner's own rough text, section by section (the /write page)
 PORT = int(os.environ.get('PAPER_PORT', 8841))
 
 
@@ -50,8 +52,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path in ('/', '/index.html'):
+        if self.path in ('/', '/index.html') or self.path.startswith('/?'):
             self.path = '/viewer/index.html'
+        if self.path.split('?')[0] in ('/write', '/write.html'):
+            self.path = '/viewer/index.html'                  # the same viewer, in side-by-side mode (it reads the path)
+        if self.path == '/api/draft':
+            if not os.path.exists(DRAFT):
+                return self._json({})
+            with open(DRAFT, encoding='utf-8') as f:
+                return self._json(json.load(f))
         if self.path == '/api/mtime':
             return self._json({'mtime': latest_mtime()})
         if self.path == '/api/notes':
@@ -59,6 +68,14 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path == '/api/draft':
+            data = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
+            data['saved'] = time.strftime('%Y-%m-%d %H:%M:%S')
+            tmp = DRAFT + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, DRAFT)
+            return self._json({'saved': data['saved']})
         if self.path != '/api/notes':
             return self._json({'error': 'not found'}, 404)
         data = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')

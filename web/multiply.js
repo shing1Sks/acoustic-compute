@@ -52,7 +52,7 @@
     $('ans').textContent = '·'; $('ex').textContent = nice(a * b); $('off').textContent = ''; [0, 1, 2].forEach(i => light(i, false)); drawTrace(null);
     $('s0').innerHTML = `<span class="ya">${num(a)} = ${num(A.m, 4)}×2${sup(A.e)}</span><span style="display:inline-block;width:1.6em"></span><span class="yb">${num(b)} = ${num(B.m, 4)}×2${sup(B.e)}</span>`;
     $('s1').textContent = ''; $('s2').textContent = '';
-    await sleep(250); light(0, true); POOL().drop(-.45, .05, 1, 'a'); POOL().drop(.45, -.05, 1, 'b');
+    await sleep(250); light(0, true); POOL().drop(-.45, .05, 1, 'a'); POOL().drop(.45, -.05, 1, 'b'); window.PLATE3D?.click(1.2);
     const o = await plateMul(A.m, B.m); if (!o) { $('ans').textContent = 'start the engine'; return null; }
     const y = o.y[0], Y = y * 2 ** E;
     $('s1').innerHTML = `<span class="ya">${num(A.m, 4)}</span> × <span class="yb">${num(B.m, 4)}</span> → <span class="glowtext">${num(y, 4)}</span><span style="display:inline-block;width:1.6em"></span><span style="color:var(--mute)">(${o.repeat || 1} readings, averaged)</span>`;

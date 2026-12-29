@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mnist-8 on the DIY GPU</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="brand/brand.css">
+<style>
+  main { position:absolute; inset:0; display:grid; grid-template-rows: 36vh 1fr auto; padding:4vh 4.5vw 5vh; }
+  #top { display:grid; grid-template-columns: 40vw 1fr; gap:3vw; align-items:center; min-height:0; }
+  #plate { width:100%; height:34vh; display:block; }
+  #plateCap { font:400 clamp(11px, .85vw, 16px) var(--mono); color:var(--mute); margin-top:-1.2vh; padding-left:2vw; }
+  h1 { font:400 clamp(36px, 3.7vw, 78px)/1.02 var(--serif); white-space:nowrap; margin:0; letter-spacing:-.01em; }
+  h1 em { font-style:italic; color:var(--glow); }
+  #sub { font:300 clamp(16px, 1.35vw, 27px)/1.4 var(--sans); color:var(--mist); margin:1.6vh 0 0; max-width:34em; }
+  #facts { display:flex; gap:2.6vw; margin-top:2.6vh; }
+  #facts div { font:300 clamp(22px, 2.1vw, 44px)/1 var(--sans); }
+  #facts small { display:block; font:400 clamp(11px, .85vw, 16px)/1.3 var(--mono); color:var(--mute); margin-top:.7em; }
+  #net { width:100%; height:100%; display:block; min-height:0; }
+  #bottom { display:grid; grid-template-columns: 1fr auto 1fr; align-items:end; }
+  #count { font:300 clamp(44px, 4.6vw, 96px)/1 var(--sans); font-variant-numeric:tabular-nums; letter-spacing:-.02em; }
+  .cap { font:400 clamp(12px, .95vw, 18px)/1.4 var(--mono); color:var(--mute); margin-top:.8vh; }
+  #rate { color:var(--glow); }
+  #ans { text-align:center; }
+  #ans div:first-child { font:400 clamp(90px, 10vw, 210px)/.8 var(--serif); color:var(--glow); text-shadow:0 0 .35em rgba(42,255,213,.45); min-height:.8em; transition:opacity .5s; }
+  #ans div.wait { opacity:.12; text-shadow:none; color:var(--pearl) !important; }
+  #right { text-align:right; }
+  #right div { font:300 clamp(20px, 1.8vw, 38px)/1.35 var(--sans); color:var(--mist); }
+  #right div b { color:var(--pearl); font-weight:400; }
+  #right div.cap { font:400 clamp(12px, .95vw, 18px)/1.4 var(--mono); color:var(--mute); }
+</style>
+</head>
+<body>
+<canvas id="water"></canvas><div class="veil"></div>
+<div id="mode"><b></b><span>waiting for the plate</span></div>
+<main>
+  <section id="top">
+    <div><canvas id="plate"></canvas><div id="plateCap">the DIY GPU: 24 piezo discs on an aluminium plate</div></div>
+    <div>
+      <h1>mnist-8, from the <em>ONNX Model Zoo</em></h1>
+      <p id="sub">A small network that reads handwritten digits, run unmodified. Every multiply-add in it is done by the plate.</p>
+      <div id="facts">
+        <div>2<small>convolution layers</small></div>
+        <div id="params">5,994<small>learned numbers</small></div>
+        <div>~540,000<small>multiply-adds per digit</small></div>
+      </div>
+    </div>
+  </section>
+  <canvas id="net"></canvas>
+  <section id="bottom">
+    <div><div id="count">0</div><div class="cap">multiply-adds done by the plate, <span id="rate">0</span> a second</div></div>
+    <div id="ans"><div class="wait">?</div><div class="cap">the plate's answer</div></div>
+    <div id="right"><div>the digit <b id="label">·</b></div><div>the laptop says <b id="ort">·</b></div><div class="cap" id="time">0:00 on the plate</div></div>
+  </section>
+</main>
+<script type="module" src="brand/brand.js"></script>
+<script src="brand/plate3d.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id), Q = new URLSearchParams(location.search);
+  const ORDER = (Q.get('order') || '4,3,0,8,2,9,5,6').split(',').map(Number); let oi = 0;
+  const PREVIEW = Q.get('preview');                 // ?preview=0.6 (a still), ?preview=anim (a whole run in 30 s): design only
+  PLATE3D.mount($('plate'));
+  const COL = { a: [255, 212, 34], glow: [42, 255, 213], b: [34, 211, 255] };
+  let S = null, shownOut = null, outT = 0;
+
+  // ---------- the network, drawn as glowing tiles: input, 8 maps, 16 maps, 10 answers ----------
+  const net = $('net'), g = net.getContext('2d');
+  function tiles(px, n, x, y, cell, tint, scan, ghost = .05) {         // one map: n x n tiles; tiles past `scan` are not computed yet
+    const gap = Math.max(.6, cell * .12);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const k = j * n + i, done = k < scan * n * n, v = px ? Math.sqrt(px[k] / 255) : 0;
+      if (done && v > .02) { g.fillStyle = `rgba(${tint[0]},${tint[1]},${tint[2]},${.12 + .88 * v})`; g.fillRect(x + i * cell, y + j * cell, cell - gap, cell - gap); }
+      else { g.fillStyle = `rgba(233,241,243,${done ? .035 : ghost})`; g.fillRect(x + i * cell, y + j * cell, cell - gap, cell - gap); }
+    }
+  }
+  function frameBox(x, y, w, h, a) { g.strokeStyle = `rgba(233,241,243,${a})`; g.lineWidth = 1; g.strokeRect(x - .5, y - .5, w + 1, h + 1); }
+  function stack(maps, C, n, x, y, cell, tint, scan, dx, dy) {          // C maps one behind another, the first in front
+    for (let c = C - 1; c >= 0; c--) {
+      const ox = x + c * dx, oy = y - c * dy, w = n * cell;
+      g.fillStyle = 'rgba(2,4,8,.88)'; g.fillRect(ox - 2, oy - 2, w + 4, w + 4);
+      tiles(maps ? maps[c].flat() : null, n, ox, oy, cell, tint, scan, c ? .025 : .05);
+      frameBox(ox, oy, w, w, c ? .1 : .22);
+    }
+  }
+  function label(t, x, y) { g.fillStyle = 'rgba(159,178,187,.9)'; g.font = `400 ${Math.round(net.height * .042)}px "Geist Mono"`; g.textAlign = 'left'; g.fillText(t, x, y); }
+  function window5(x, y, cell, k, n, col, alpha) {                     // the 5x5 window the plate is working on
+    const i = k % n, j = Math.floor(k / n), s = 5 * cell;
+    g.save(); g.shadowColor = `rgba(${col},.9)`; g.shadowBlur = cell * 2.5; g.strokeStyle = `rgba(${col},${alpha})`; g.lineWidth = Math.max(1.5, cell * .22);
+    g.strokeRect(x + (i - 2) * cell, y + (j - 2) * cell, s, s); g.restore();
+    return [x + (i + .5) * cell, y + (j + .5) * cell];
+  }
+  function link(ax, ay, bx, by, col, a) {
+    g.save(); const gr = g.createLinearGradient(ax, ay, bx, by); gr.addColorStop(0, `rgba(${col},${.15 * a})`); gr.addColorStop(1, `rgba(${col},${.8 * a})`);
+    g.strokeStyle = gr; g.lineWidth = 1.5 * devicePixelRatio; g.beginPath(); g.moveTo(ax, ay);
+    g.bezierCurveTo((ax + bx) / 2, ay, (ax + bx) / 2, by, bx, by); g.stroke();
+    g.fillStyle = `rgba(${col},${a})`; g.shadowColor = `rgba(${col},1)`; g.shadowBlur = 12; g.beginPath(); g.arc(bx, by, 2.4 * devicePixelRatio, 0, 7); g.fill(); g.restore();
+  }
+  function draw(now) {
+    const W = net.clientWidth * devicePixelRatio, H = net.clientHeight * devicePixelRatio;
+    if (net.width !== W || net.height !== H) { net.width = W; net.height = H; }
+    g.clearRect(0, 0, W, H); if (!S) return;
+    const unit = Math.min(H * .66, W * .2), top = H * .16, LY = H * .97;
+    // input
+    const ci = unit / 28, xi = W * .02;
+    tiles(S.input ? S.input.flat() : null, 28, xi, top, ci, COL.a, 1);
+    frameBox(xi, top, 28 * ci, 28 * ci, .22); label('input  28 × 28', xi, LY);
+    // layer 1: 8 maps of 28 x 28
+    const c1 = unit * .86 / 28, x1 = W * .25, dx1 = c1 * 3.2, dy1 = c1 * 2.4, y1 = top + dy1 * 7 * .55;
+    stack(S.maps1, 8, 28, x1, y1, c1, COL.glow, S.scan1 || 0, dx1, dy1);
+    label('layer 1  8 filters', x1, LY);
+    // layer 2: 16 maps of 14 x 14
+    const c2 = unit * .62 / 14, x2 = W * .55, dx2 = c2 * 1.05, dy2 = c2 * .8, y2 = top + dy2 * 15 * .45 + unit * .08;
+    stack(S.maps2, 16, 14, x2, y2, c2, COL.b, S.scan2 || 0, dx2, dy2);
+    label('layer 2  16 filters', x2, LY);
+    // where the plate is working right now: a window on the layer's input, a line to the tile it is making
+    if (S.running) {
+      const pulse = .55 + .45 * Math.sin(now / 90);
+      if ((S.scan2 || 0) > 0) {
+        const k = Math.min(195, Math.floor(S.scan2 * 196)), k1 = Math.min(783, (k % 14) * 2 + Math.floor(k / 14) * 2 * 28);
+        const [ax, ay] = window5(x1, y1, c1, k1, 28, '42,255,213', pulse);
+        link(ax, ay, x2 + (k % 14 + .5) * c2, y2 + (Math.floor(k / 14) + .5) * c2, '34,211,255', pulse);
+      } else {
+        const k = Math.min(783, Math.floor((S.scan1 || 0) * 784));
+        const [ax, ay] = window5(xi, top, ci, k, 28, '255,212,34', pulse);
+        link(ax, ay, x1 + (k % 28 + .5) * c1, y1 + (Math.floor(k / 28) + .5) * c1, '42,255,213', pulse);
+      }
+    }
+    // the ten answers
+    const xo = W * .85, ho = unit / 10, out = S.out;
+    if (out && out !== shownOut) { shownOut = out; outT = now; }
+    const grow = out ? Math.min(1, (now - outT) / 900) : 0, mx = out ? Math.max(...out) : 1, mn = out ? Math.min(...out) : 0;
+    for (let d = 0; d < 10; d++) {
+      const y = top + d * ho, win = out && d === S.answer;
+      g.font = `400 ${Math.round(ho * .62)}px "Geist Mono"`; g.textAlign = 'right';
+      g.fillStyle = win ? 'rgb(42,255,213)' : 'rgba(159,178,187,.75)'; g.fillText(String(d), xo - ho * .4, y + ho * .72);
+      g.fillStyle = 'rgba(233,241,243,.05)'; g.fillRect(xo, y + ho * .3, W * .12, ho * .4);
+      if (out) {
+        const f = Math.max(.02, (out[d] - mn) / (mx - mn + 1e-9)) * grow;
+        g.save(); if (win) { g.shadowColor = 'rgba(42,255,213,.9)'; g.shadowBlur = ho * .8; }
+        g.fillStyle = win ? 'rgb(42,255,213)' : 'rgba(159,178,187,.45)'; g.fillRect(xo, y + ho * .3, W * .12 * f, ho * .4); g.restore();
+      }
+    }
+    label('10 answers', xo - ho * 1.1, LY);
+  }
+
+  // ---------- text ----------
+  const fmtT = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function text() {
+    $('count').textContent = (S.macs || 0).toLocaleString('en-US');
+    $('rate').textContent = S.elapsed > 3 ? Math.round(S.macs / S.elapsed).toLocaleString('en-US') : '0';
+    $('label').textContent = S.label ?? '·'; $('ort').textContent = S.ort_answer ?? '·';
+    $('time').textContent = `${fmtT(S.elapsed || 0)} on the plate`;
+    const a = $('ans').firstElementChild; if (S.done) { a.textContent = S.answer; a.className = ''; } else { a.textContent = '?'; a.className = 'wait'; }
+    if (S.params) $('params').firstChild.nodeValue = S.params.toLocaleString('en-US');
+    $('mode').className = S.running || S.done ? 'live' : '';
+    $('mode').querySelector('span').textContent = S.preview ? 'preview (laptop numbers)' : S.running ? 'live from the plate' : S.done ? 'done' : 'waiting for the plate';
+    PLATE3D.activity(S.running ? 4 : 0);
+  }
+
+  // ---------- data ----------
+  let waiting = false; const t0 = performance.now();
+  async function tick() {
+    try {
+      if (PREVIEW) {
+        const f = PREVIEW === 'anim' ? Math.min(1.02, (performance.now() - t0) / 30000) : +PREVIEW;
+        S = await (await fetch(`/preview?i=${ORDER[0]}&f=${f}`)).json();
+      } else {
+        S = await (await fetch('/state')).json();
+        if (!S.running && !waiting) { waiting = true; const i = ORDER[oi++ % ORDER.length];
+          setTimeout(async () => { await fetch('/run?i=' + i); waiting = false; }, S.done ? 9000 : 400); }
+      }
+      text();
+    } catch (e) { $('mode').className = ''; $('mode').querySelector('span').textContent = 'start engine/zoo_live.py'; }
+    setTimeout(tick, PREVIEW && PREVIEW !== 'anim' ? 2000 : 350);
+  }
+  function loop(now) { requestAnimationFrame(loop); draw(now); }
+  tick(); requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

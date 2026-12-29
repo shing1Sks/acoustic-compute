@@ -95,9 +95,10 @@ room = dict(on=False, buf=[], stream=None)                              # the we
 def rcb(d, fr, ti, st):
     if room['on']: room['buf'].append(d[:, 0].copy())
 def grab(a, b, timeout=3.0):
-    t0 = time.time()
+    t0, last = time.time(), ic[0]                                         # a stall is the input not advancing, not a long queue
     while ic[0] < b:
-        if time.time() - t0 > timeout: raise RuntimeError('ear input stalled')
+        if ic[0] != last: t0, last = time.time(), ic[0]
+        elif time.time() - t0 > timeout: raise RuntimeError('ear input stalled')
         time.sleep(0.005)
     out = np.zeros(b - a, np.float32)
     for c0, x in list(tape):
@@ -148,6 +149,12 @@ def op_monitor(**_):
 def op_twin(sec=6.0, **_):
     set_knobs([]); gen.update(mode='clicks', amps=None); time.sleep(0.3)
     a = fold(sec / 2); b = fold(sec / 2); h = (a + b) / 2; noise = float(np.std((a - b)[W(0.15, 20)]) / 2)
+    # line every re-measurement up with the first one by shape: if the sound card's output-to-input timing moved since,
+    # the fold's alignment is off by that much and every echo weight would be read from the wrong place
+    if 'tpl' in twin_ref:
+        cc = np.correlate(h[T0 - 48:T0 + 64], twin_ref['tpl'], mode='valid'); sh = int(np.argmax(cc)) - 40
+        if sh: h = np.roll(h, -sh); K0[0] += sh
+    else: twin_ref['tpl'] = h[T0 - 8:T0 + 24].copy()
     twin_ref.update(h=h, noise=noise, at=time.time())
     m = W(-0.2, 20); ring = rms(h, W(0.15, 2))
     out = dict(t=t_ms[m][::2].round(3).tolist(), h=(h[m][::2] * 1e3).round(4).tolist(), noise=noise * 1e3, ring=ring * 1e3,
@@ -223,6 +230,8 @@ def render_prepare():
     if RENDER.get('h_at') == twin_ref['at']: return
     h = twin_ref['h']; taps = np.arange(T0 + 10, T0 + 144)              # echo taps 0.2-3 ms after a click
     peak = float(np.abs(h[taps]).max()); i1, i2 = np.triu_indices(len(taps), 6)
+    if RENDER.get('g_once') and RENDER.get('peak'):                     # a refresh: same ear, same plate, so hold peak x gain fixed (no new gain estimate)
+        RENDER['g'] = RENDER['g'] * RENDER['peak'] / peak; RENDER['g_at'] = twin_ref['at']
     RENDER.update(h=h, k1=taps[i1], k2=taps[i2], vals=(h[taps[i1]] + h[taps[i2]]) / peak, peak=peak, h_at=twin_ref['at'], cache={})
 def pick(ws):
     """For one row's weights, choose two echo taps per weight (the two echoes add up to the weight); no two clicks within 5 samples."""
@@ -285,12 +294,16 @@ def render_calibrate():
     k0 = int(np.argmax(np.abs(x)))
     if np.abs(x[k0]) < 8 * np.median(np.abs(x)): raise RuntimeError('sync click not heard: check the ear')
     d, _ = click_find(x, k0, win=8); k = k0 + d                          # the click's true position, by its shape
-    RENDER.update(L=k, g=1.0); RENDER.pop('sync_ref', None)
+    RENDER['L'] = k; RENDER.pop('sync_ref', None)
+    if RENDER.get('g_once'):                                             # the gain is measured once per session (see render_prepare)
+        RENDER['g_at'] = RENDER['h_at']; return
+    RENDER['g'] = 1.0
     cal = [list(r) for r in np.random.default_rng(7).uniform(-1, 1, (30, 4))]
     o = _render(cal); y, e = np.array(o['y']), np.array(o['exact'])
     RENDER['g'] = float(y @ e / (e @ e)); RENDER['g_at'] = RENDER['h_at']
     if not 0.6 < RENDER['g'] < 2.5:                                         # a disturbed calibration: measure again once
         o = _render(cal); y, e = np.array(o['y']), np.array(o['exact']); RENDER['g'] = float(RENDER['g'] * (y @ e / (e @ e)))
+    RENDER['g_once'] = True
 def render_frame(rows, trace=False, forced=None):
     with render_lock:
         render_prepare()
@@ -454,6 +467,26 @@ def block_frame(blocks, dt_ms=5.0, delta_ms=0.5, nclk=3, lam=4.0):
     ys = [float(x[SWIN + dd + T] / gain) for T in reads]
     return dict(y=ys, exact=exact, quant=quant, bad=bool(bad), period_ms=round(Pf / SR * 1000, 2), clicks=len(sched), R=R, K=len(blocks[0]['v']), sync=[dd, amp, ref])
 
+# ---------------- Wolfenstein 3D (an outside game): each frame's wall distances, z = dx*cos - dy*sin per wall hit
+# Within a frame every column shares cos and sin, so they become the two click inputs and each column's (dx, dy), scaled
+# by its own power of two, become the weights: one click train read R times gives R columns' distances.
+WOLF = dict(log=None)
+def wolf_frame(dx, dy, c, s, R=2, dt_ms=5.0, nclk=3):
+    import math
+    dx, dy = np.asarray(dx, float), np.asarray(dy, float); n = len(dx); blocks, scale = [], np.ones(n)
+    for i in range(0, n, R):
+        W = np.zeros((R, 2))
+        for k, j in enumerate(range(i, min(n, i + R))):
+            m = max(abs(dx[j]), abs(dy[j]), 1e-6); p2 = 2.0 ** math.ceil(math.log2(m)); scale[j] = p2
+            W[k] = [dx[j] / p2, dy[j] / p2]
+        blocks.append(dict(v=[float(c), float(-s)], W=W.tolist()))
+    o = block_frame(blocks, dt_ms, 0.5, nclk)
+    y = np.array(o['y']).reshape(len(blocks), R).ravel()[:n] * scale
+    exact = dx * c - dy * s
+    if WOLF['log'] is None: WOLF['log'] = os.path.join(RUNS, time.strftime('%Y%m%d-%H%M%S') + '_wolf.jsonl')
+    with open(WOLF['log'], 'a') as f: f.write(json.dumps(dict(ts=time.time(), n=n, c=c, s=s, z=y.round(5).tolist(), exact=exact.round(5).tolist(), bad=o['bad'], period_ms=o['period_ms'])) + '\n')
+    return dict(z=y.tolist(), bad=o['bad'], period_ms=o['period_ms'], n=n)
+
 def log_frame(meta, rows, out):
     """Every rendered frame goes to one JSONL per session (runs/<start>_render.jsonl): the recorded run replays from it."""
     if 'log' not in RENDER: RENDER['log'] = os.path.join(RUNS, time.strftime('%Y%m%d-%H%M%S') + '_render.jsonl')
@@ -541,6 +574,10 @@ class H(BaseHTTPRequestHandler):
             finally:
                 with clients_lock:
                     if q in clients: clients.remove(q)
+        elif self.path.startswith('/recalibrate'):                         # an explicit, logged calibration (a client asks after repeated flags)
+            with render_lock: RENDER['L'] = None
+            print(time.strftime('%H:%M:%S'), 'recalibration requested by a client', flush=True)
+            self.send_response(200); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b'{"ok": true}')
         elif self.path.startswith('/health'):
             self.send_response(200); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(json.dumps(dict(ok=True, busy=busy[0])).encode())
         else:
@@ -557,7 +594,7 @@ class H(BaseHTTPRequestHandler):
                     o = render_frame([[float(a) * sg[r], float(b)] for a, b in pairs for r in range(rep)], trace=True, forced=forced)
                     Y = np.array(o['y']).reshape(len(pairs), rep) * sg[None, :]; o['exact'] = (np.array(o['exact']).reshape(len(pairs), rep) * sg[None, :]).ravel().tolist(); o['y'] = Y.mean(1).tolist(); o['spread'] = (Y.std(1) if rep > 1 else np.zeros(len(pairs))).tolist(); o['exact'] = o['exact'][::rep]
                     taps = [[[round((k - T0) / SR * 1000, 4), round(float(RENDER['h'][k] / RENDER['peak']), 4)] for k in (pick_tab(float(b))[0][:2] if use_tab else pick([float(b)])[0][:2])] for a, b in pairs]
-                    hw = RENDER['h'][T0 + 10:T0 + 144] / RENDER['peak']
+                    hw = RENDER['h'][T0 + 10:T0 + 320] / RENDER['peak']           # the plate's echo shape, 0.2-6.7 ms (for drawing the echoes)
                     code, body = 200, dict(y=o['y'], exact=o['exact'], spread=o['spread'], repeat=rep, taps=taps, h=[round(float(v), 4) for v in hw], h_t0_ms=round(10 / SR * 1000, 4), h_dt_ms=round(1000 / SR, 5),
                                            noise=0.018, ms=o['ms'], bad=bool(o['bad_periods']), trace=o['trace'])
                 except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
@@ -574,6 +611,14 @@ class H(BaseHTTPRequestHandler):
                 try:
                     n = int(self.headers.get('Content-Length', 0)); req = json.loads(self.rfile.read(n) or b'{}')
                     code, body = 200, block_frame(req['blocks'], float(req.get('dt_ms', 5)), float(req.get('delta_ms', 0.5)), int(req.get('nclk', 3)), float(req.get('lam', 4)))
+                except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
+            self.send_response(code); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(json.dumps(body).encode()); return
+        if self.path.startswith('/wolf'):                                   # Wolfenstein 3D: a frame's wall distances
+            if busy[0] is not None: code, body = 409, dict(busy=busy[0])
+            else:
+                try:
+                    n = int(self.headers.get('Content-Length', 0)); req = json.loads(self.rfile.read(n) or b'{}')
+                    code, body = 200, wolf_frame(req['dx'], req['dy'], float(req['c']), float(req['s']), int(req.get('R', 2)), float(req.get('dt_ms', 5)), int(req.get('nclk', 3)))
                 except Exception as e: traceback.print_exc(); code, body = 500, dict(error=str(e))
             self.send_response(code); self.cors(); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(json.dumps(body).encode()); return
         if self.path.startswith('/range'):                                  # what the plate can multiply by: every reachable weight
@@ -605,8 +650,10 @@ class H(BaseHTTPRequestHandler):
 def main():
     global pico
     pico = open_port(); run(pico, 'alloff()'); run(pico, 'import machine')
-    o = sd.OutputStream(device=OUT, samplerate=SR, channels=2, dtype='float32', callback=ocb, latency='high')   # a larger safety buffer: no stutter under load
-    i = sd.InputStream(device=IN, samplerate=SR, channels=1, dtype='float32', callback=icb, latency='high')
+    excl = os.environ.get('PLATE_EXCLUSIVE') and 'WASAPI' in sd.query_hostapis(sd.query_devices(OUT)['hostapi'])['name']
+    o = sd.OutputStream(device=OUT, samplerate=SR, channels=2, dtype='float32', callback=ocb, latency=os.environ.get('PLATE_LATENCY', 'high'),
+                        extra_settings=sd.WasapiSettings(exclusive=True) if excl else None)   # exclusive: no other app's sound can reach the plate
+    i = sd.InputStream(device=IN, samplerate=SR, channels=1, dtype='float32', callback=icb, latency=os.environ.get('PLATE_LATENCY', 'high'))
     o.start(); i.start(); load_basis()
     try:
         from devs import find

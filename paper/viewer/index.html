@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Compute is Everywhere — paper</title>
+<title>Acoustic Compute — paper</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <link rel="stylesheet" href="/viewer/viewer.css">
@@ -12,19 +12,14 @@
   <span class="bar-title">paper.tex</span>
   <span class="bar-status" id="status">loading…</span>
   <span class="bar-spacer"></span>
-  <label class="bar-toggle"><input type="checkbox" id="show-resolved"> show resolved</label>
+  <span class="bar-notes" id="note-count"></span>
+  <label class="bar-toggle" style="display:none"><input type="checkbox" id="show-resolved"> show resolved</label>
   <button id="print">Save as PDF</button>
 </header>
 <div class="wrap">
   <main id="paper" class="paper"></main>
-  <aside id="notes" class="notes">
-    <div class="notes-head">Notes <span id="note-count"></span></div>
-    <div class="notes-hint">Select any text in the paper, then press <b>+ Note</b>.</div>
-    <div id="orphans"></div>
-    <div id="cards" class="cards"></div>
-  </aside>
 </div>
-<button id="add-note" class="add-note" hidden>+ Note</button>
+<div id="pop" class="pop" hidden></div>
 <script src="/viewer/latex.js"></script>
 <script src="/viewer/viewer.js"></script>
 </body>

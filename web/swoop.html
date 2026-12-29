@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The DIY GPU, multiplying</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="brand/brand.css">
+<style>
+  /* Built to be filmed from a metre away: a few huge things, dark, crisp. ?s=a (hero plate), b (scope), c (light) */
+  html, body { background:#010205; cursor:none; }   /* no pointer on screen while filming */
+  #plate { position:fixed; inset:0; width:100%; height:100%; display:block; z-index:0; }
+  .shade { position:fixed; inset:0; z-index:1; pointer-events:none; }
+  #cap { position:fixed; z-index:3; left:4vw; top:4vh; font:400 clamp(13px, 1.05vw, 20px) var(--mono); color:var(--mist); letter-spacing:.02em; }
+  #cap b { color:var(--glow); font-weight:400; }
+  #eq { position:fixed; z-index:3; font-variant-numeric:tabular-nums; }
+  #ops { font:300 clamp(34px, 4.6vw, 96px)/1 var(--sans); letter-spacing:-.02em; white-space:nowrap; }
+  #ops .a { color:var(--a); } #ops .b { color:var(--b); } #ops .x { color:var(--mute); margin:0 .28em; font-weight:200; }
+  #res .v { display:inline-block; }
+  #res { font:300 clamp(80px, 12.5vw, 260px)/.92 var(--sans); letter-spacing:-.045em; color:var(--glow); white-space:nowrap;
+         text-shadow:0 0 .18em rgba(42,255,213,.55), 0 0 .6em rgba(42,255,213,.25); margin-top:.04em; }
+  #res .eqs { color:rgba(233,241,243,.35); font-weight:200; margin-right:.12em; text-shadow:none; }
+  #ex { transition:opacity .4s; font:400 clamp(13px, 1.1vw, 22px) var(--mono); color:var(--mute); margin-top:1.4vh; }
+  #ex b { color:var(--pearl); font-weight:400; }
+  #scope { position:fixed; z-index:2; display:block; }
+  .pop { animation:pop .55s cubic-bezier(.2, 1.3, .35, 1) both; }
+  @keyframes pop { from { opacity:0; transform:translateY(.12em) scale(.96); filter:blur(10px); } to { opacity:1; transform:none; filter:none; } }
+
+  /* A: hero plate */
+  body.a .shade { background:linear-gradient(90deg, rgba(1,2,5,.92) 0%, rgba(1,2,5,.6) 30%, rgba(1,2,5,0) 52%), linear-gradient(180deg, rgba(1,2,5,0) 70%, rgba(1,2,5,.85) 100%); }
+  body.a #eq { left:4.5vw; top:34vh; }
+  body.a #scope { left:0; right:0; bottom:2vh; width:100%; height:10vh; }
+  /* B: scope */
+  body.b #plate { left:auto; right:1vw; top:2vh; width:34vw; height:30vh; }
+  body.b #scope { left:3vw; top:22vh; width:56vw; height:58vh; }
+  body.b #eq { right:5vw; top:38vh; text-align:right; }
+  body.b #res { font-size:clamp(70px, 9.6vw, 200px); }
+  body.b #ops { font-size:clamp(30px, 3.6vw, 76px); }
+  /* C: light */
+  body.c #plate { left:0; top:4vh; width:62vw; height:58vh; }
+  body.c .shade { background:linear-gradient(180deg, rgba(1,2,5,0) 52%, rgba(1,2,5,.9) 64%); }
+  body.c #eq { right:5vw; top:15vh; text-align:right; }
+  body.c #scope { left:4vw; width:92vw; top:64vh; height:32vh; }
+</style>
+</head>
+<body>
+<canvas id="plate"></canvas><div class="shade"></div>
+<canvas id="scope"></canvas>
+<div id="cap"><b>DIY GPU</b> · 24 piezo discs, aluminium plate</div>
+<div id="mode"><b></b><span>waiting for the plate</span></div>
+<div id="eq"><div id="ops"></div><div id="res"></div><div id="ex"></div></div>
+<script src="brand/plate3d.js"></script>
+<script>
+(() => {
+  const ENGINE = 'http://127.0.0.1:8795', Q = new URLSearchParams(location.search), S = Q.get('s') || 'a', DRAFT = Q.has('draft');
+  const $ = id => document.getElementById(id); document.body.classList.add(S);
+  PLATE3D.mount($('plate'), { view: S === 'a' ? 'hero' : S === 'c' ? 'top' : 'corner', caustic: S === 'c' });
+  const num = (v, d = 3) => { let s = Math.abs(v).toFixed(d); if (s.includes('.')) s = s.replace(/0+$/, '').replace(/\.$/, ''); return (v < 0 && +s !== 0 ? '−' : '') + s; };
+  const nice = v => Math.abs(v) >= 100 ? num(v, 1) : Math.abs(v) >= 10 ? num(v, 2) : num(v, 3);
+  const split = v => { if (v === 0) return { m: 0, e: 0 }; const e = Math.max(0, Math.ceil(Math.log2(Math.abs(v)) - 1e-12)); return { m: v / 2 ** e, e }; };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const PAIRS = [[37.5, -12.25], [8, 7], [3.14, 2.72], [-6.5, 4.2], [12, 12], [19.9, -3.3], [0.75, 9.6], [128, 0.5], [-7.25, -6], [42, 1.5], [9, 9], [5.5, -11]];
+
+  // ---------- the computation, as waves: each click's echo, their sum, and the answer read off it ----------
+  // The plate answers a × b like this: two clicks of loudness a go in; each comes back as an echo (the plate's own
+  // impulse response, shifted to when that click landed); the ear hears the two echoes added together. At the read
+  // moment the summed wave's height is the answer: a × (echo 1 + echo 2) = a × b. Drawn from the engine's own data:
+  // the clicks, the plate's measured echo shape, and the ear's real recording.
+  const sc = $('scope'), g = sc.getContext('2d'); let TR = null, trT = 0;
+  const COL = { a: '255,212,34', b: '34,211,255', sum: '235,255,251', glow: '42,255,213', scale: '196,150,255' };
+  function model(o, am, bm) {
+    const tr = o.trace, h = o.h, h0 = o.h_t0_ms, hd = o.h_dt_ms;
+    const L = h.length - 1, H = t => { const f = (t - h0) / hd, i = Math.floor(f); if (i < 0 || i >= L) return 0;
+      const tap = Math.min(1, (L - f) / (L * .12));                       // the measured echo is ~3 ms long: fade its last part out instead of stopping
+      return (h[i] + (h[i + 1] - h[i]) * (f - i)) * tap; };
+    const clicks = tr.clicks.slice().sort((p, q) => p[0] - q[0]);
+    const sg = Math.sign(clicks[0][1]) === Math.sign(am) ? 1 : -1;      // this reading was taken with the sign flipped: show it the right way up
+    const comp = clicks.map(([tc, a]) => t => sg * a * H(t - tc));
+    const sum = t => comp.reduce((v, c) => v + c(t), 0);
+    const t0 = Math.max(tr.t0_ms, clicks[0][0] - .3), t1 = Math.min(tr.t0_ms + tr.ear.length * tr.dt_ms, .45, clicks[0][0] + h0 + L * hd * .9);   // end while every echo is still measured
+    const ear = tr.ear.map((v, i) => [tr.t0_ms + i * tr.dt_ms, v]).filter(([t]) => t >= t0);
+    let sxy = 0, sxx = 0; for (const [t, v] of ear) { const m = sum(t); sxy += v * m; sxx += m * m; }   // the ear's own gain
+    const gain = sxx > 0 ? sxy / sxx : 1;
+    const nearClick = t => clicks.some(([tc]) => t > tc - .05 && t < tc + .2);      // the click's own direct pickup is not an echo: leave it out
+    const earK = ear.filter(([t]) => !nearClick(t)).map(([t, v]) => [t, v / gain]);
+    // sample everything once for this product; frames only draw
+    const NS = 700, ts = Array.from({ length: NS + 1 }, (_, i) => t0 + (t1 - t0) * i / NS);
+    const cs = comp.map(c => ts.map(c)), ss = ts.map(sum);
+    let j = 0; const es = ts.map(t => { while (j < earK.length - 1 && Math.abs(earK[j + 1][0] - t) <= Math.abs(earK[j][0] - t)) j++; const e = earK[j]; return e && Math.abs(e[0] - t) <= .03 ? e[1] : NaN; });
+    let mx = 1e-9; for (let i = 0; i <= NS; i++) mx = Math.max(mx, Math.abs(ss[i]), ...cs.map(c => Math.abs(c[i])));
+    return { clicks, comp, sum, t0, t1, am, bm, ts, cs, ss, es: es.map(v => isNaN(v) ? v : Math.max(-mx * 1.05, Math.min(mx * 1.05, v))), mx, NS };
+  }
+  function line(vals, ts, X, Y, p, width, col, glow) {                 // draw a precomputed curve up to fraction p (sub-sample exact, so it glides)
+    const n = vals.length - 1, end = p * n; if (end <= 0) return;
+    g.save(); g.strokeStyle = `rgba(${col},1)`; g.lineWidth = width * devicePixelRatio; g.lineJoin = 'round'; g.lineCap = 'round';
+    if (glow) { g.shadowColor = `rgba(${col},.9)`; g.shadowBlur = glow * devicePixelRatio; }
+    g.beginPath(); let pen = false;
+    for (let i = 0; i <= Math.min(n, Math.ceil(end)); i++) {
+      let v = vals[i], t = ts[i];
+      if (i > end) { const f = end - (i - 1); v = vals[i - 1] + (vals[i] - vals[i - 1]) * f; t = ts[i - 1] + (ts[i] - ts[i - 1]) * f; }
+      if (isNaN(v)) { pen = false; continue; } const x = X(t), y = Y(v); pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+    }
+    g.stroke(); g.restore();
+  }
+  const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+  function drawScope(now) {
+    const W = sc.clientWidth * devicePixelRatio, H = sc.clientHeight * devicePixelRatio, dp = devicePixelRatio;
+    if (sc.width !== W || sc.height !== H) { sc.width = W; sc.height = H; }
+    g.clearRect(0, 0, W, H); if (!TR) return;
+    const M = TR.M, el = (now - trT) / 1000;
+    const tx0 = W * .745, wq0 = W * .011, bx0 = tx0 - 2.6 * wq0 - W * .012 - W * .022, plotW = bx0 - W * .02,   // the read-off has a fixed place at the right; the wave runs up to it
+     X = t => (t - M.t0) / (M.t1 - M.t0) * plotW;
+    const mx = M.mx, base = H * .5, Y = v => base - v / mx * H * .3;     // breathing room above and below the waves
+    // baseline and the read moment
+    g.strokeStyle = 'rgba(233,241,243,.12)'; g.lineWidth = dp; g.beginPath(); g.moveTo(0, base); g.lineTo(plotW, base); g.stroke();
+    const xr = X(0);
+    g.save(); g.setLineDash([6 * dp, 6 * dp]); g.strokeStyle = `rgba(${COL.glow},.55)`; g.beginPath(); g.moveTo(xr, H * .14); g.lineTo(xr, H * .92); g.stroke(); g.restore();
+    const lab = (t, x, y, col, al = 'left', sz = .075) => { g.font = `400 ${Math.round(H * sz)}px "Geist Mono"`; g.textAlign = al; g.fillStyle = col; g.fillText(t, x, y); };
+
+    // the clicks: where each echo starts
+    const span = M.t1 - M.t0, cols = [COL.a, COL.b];
+    const labels = [{ t: 'read', x: xr, c: `rgba(${COL.glow},.85)` }];
+    M.clicks.forEach(([tc], k) => { const x = X(tc), c = cols[k % 2]; g.fillStyle = `rgba(${c},1)`; g.shadowColor = `rgba(${c},1)`; g.shadowBlur = 14 * dp;
+      g.fillRect(x - 1.5 * dp, base - H * .07, 3 * dp, H * .14); g.shadowBlur = 0; labels.push({ t: `click ${k + 1}`, x, c: `rgba(${c},.95)` }); });
+    // labels that would touch go on a second line, so they never collide
+    g.font = `400 ${Math.round(H * .075)}px "Geist Mono"`; labels.sort((p, q) => p.x - q.x); let lastEnd = -1e9, row = 0;
+    for (const L of labels) { const w = g.measureText(L.t).width; row = L.x - w / 2 < lastEnd + 10 * dp ? 1 - row : 0; lastEnd = L.x + w / 2; lab(L.t, L.x, row ? H * .885 : H * .99, L.c, 'center'); }
+    // 1) each click's echo, in its colour, drawn in
+    const pe = ease(el / .65), upE = M.t0 + span * pe;
+    const fade = 1 - .62 * ease((el - .85) / .4);                  // once their sum is drawn, the two echoes step back
+    g.save(); g.globalAlpha = fade; M.cs.forEach((c, k) => line(c, M.ts, X, Y, pe, 1.8, cols[k % 2], 8)); g.restore();
+    // 2) the ear's real recording (thin), then their sum (bright): the plate adds them
+    const ps = ease((el - .4) / .55), upS = M.t0 + span * ps;
+    if (ps > 0) { g.save(); g.globalAlpha = .45; line(M.es, M.ts, X, Y, ps, 1.2, '233,241,243', 0); g.restore(); line(M.ss, M.ts, X, Y, ps, 3.2, COL.sum, 22); }
+    // 3) at the read moment: the two echoes stack into one bar; a brace sums them; that sum is a × b (scaled numbers)
+    const pr = ease((el - .85) / .4);
+    if (pr > 0) {
+      const v = M.comp.map(c => c(0)), tot = v.reduce((a, b) => a + b, 0);
+      v.forEach((vv, k) => { g.fillStyle = `rgba(${cols[k % 2]},${pr})`; g.shadowColor = `rgba(${cols[k % 2]},1)`; g.shadowBlur = 16 * dp; g.beginPath(); g.arc(xr, Y(vv), 6 * dp, 0, 7); g.fill(); });
+      g.fillStyle = `rgba(${COL.sum},${pr})`; g.shadowColor = `rgba(${COL.glow},1)`; g.shadowBlur = 26 * dp; g.beginPath(); g.arc(xr, Y(tot), 9 * dp, 0, 7); g.fill(); g.shadowBlur = 0;
+      const bx = bx0, bw = W * .022; let acc = 0, lo = base, hi = base;
+      g.strokeStyle = `rgba(${COL.sum},${.5 * pr})`; g.lineWidth = 1.5 * dp; g.beginPath(); g.moveTo(xr, Y(tot)); g.lineTo(bx, Y(tot * pr)); g.stroke();
+      v.forEach((vv, k) => { const y0 = Y(acc * pr), y1 = Y((acc + vv) * pr); g.fillStyle = `rgba(${cols[k % 2]},.92)`; g.fillRect(bx, Math.min(y0, y1), bw, Math.abs(y1 - y0));
+        lo = Math.max(lo, y0, y1); hi = Math.min(hi, y0, y1); acc += vv; });
+      // the brace: from the top of the stack to its bottom, its point toward the readout (always at the same height)
+      const cx = bx + bw + W * .012, wq = wq0, mid = (lo + hi) / 2, ty = H * .52;
+      g.strokeStyle = `rgba(${COL.sum},${pr})`; g.lineWidth = 2 * dp; g.beginPath();
+      g.moveTo(cx, hi); g.quadraticCurveTo(cx + wq, hi, cx + wq, hi + (mid - hi) * .25); g.lineTo(cx + wq, mid - (mid - hi) * .25 * 0 - 2 * dp);
+      g.quadraticCurveTo(cx + wq, mid, cx + 2 * wq, mid); g.moveTo(cx + 2 * wq, mid); g.quadraticCurveTo(cx + wq, mid, cx + wq, mid + 2 * dp);
+      g.lineTo(cx + wq, lo - (lo - mid) * .25); g.quadraticCurveTo(cx + wq, lo, cx, lo); g.stroke();
+      const tx = tx0; if (Math.abs(mid - ty) > 4 * dp) { g.lineWidth = 1.2 * dp; g.strokeStyle = `rgba(${COL.sum},${.45 * pr})`; g.beginPath(); g.moveTo(cx + 2 * wq, mid); g.lineTo(tx - W * .004, ty - H * .035); g.stroke(); }
+      g.globalAlpha = pr; g.textAlign = 'left';
+      const fb = H * .17; g.font = `300 ${Math.round(fb)}px "Geist"`; g.fillStyle = `rgba(${COL.sum},1)`; g.shadowColor = `rgba(${COL.glow},.7)`; g.shadowBlur = 18 * dp;
+      g.fillText(num(TR.y[0], 3), tx, ty); g.shadowBlur = 0;                   // what the plate measured
+      // outside it, in its own colour: the power of two that scales it back to the answer above
+      let xe = tx + g.measureText(num(TR.y[0], 3)).width; const fe = fb * .72;
+      g.font = `300 ${Math.round(fe)}px "Geist"`; g.fillStyle = `rgba(${COL.scale},1)`; g.shadowColor = `rgba(${COL.scale},.8)`; g.shadowBlur = 14 * dp;
+      g.fillText(' × 2', xe, ty); xe += g.measureText(' × 2').width; g.font = `400 ${Math.round(fe * .6)}px "Geist"`; g.fillText(String(TR.E), xe + 3 * dp, ty - fe * .45); g.shadowBlur = 0;
+      // under it, in brackets: the two scaled numbers the plate multiplied
+      const fs = H * .085, ly = ty + fs * 1.55; g.font = `400 ${Math.round(fs)}px "Geist Mono"`; let x = tx;
+      for (const [t, c] of [['≈ (', '159,178,187'], [num(M.am, 3), cols[0]], [' × ', '159,178,187'], [num(M.bm, 3), cols[1]], [')', '159,178,187']]) { g.fillStyle = `rgba(${c},1)`; g.fillText(t, x, ly); x += g.measureText(t).width; }
+      g.globalAlpha = 1;
+    }
+  }
+
+  // ---------- one product ----------
+  let replay = null, ri = 0;
+  async function plate(am, bm) {
+    if (DRAFT) { if (!replay) replay = await (await fetch('replay/mul_replay.json')).json(); await sleep(450);
+      const R = replay.rounds.find(r => Math.abs(r.pairs[0][0] - am) < 1e-9 && Math.abs(r.pairs[0][1] - bm) < 1e-9) || replay.rounds[0];
+      return R; }
+    const r = await fetch(ENGINE + '/mul', { method: 'POST', body: JSON.stringify({ pairs: [[am, bm]], repeat: 12 }) });
+    if (!r.ok) throw new Error('engine ' + r.status); return await r.json();
+  }
+  function setMode(t, live) { $('mode').className = live ? 'live' : ''; $('mode').querySelector('span').textContent = t; }
+  async function step(a, b) {
+    const A = split(a), B = split(b), E = A.e + B.e;
+    let o; try { o = await plate(A.m, B.m); setMode(DRAFT ? 'draft: a recorded plate run' : 'live from the plate', true); }   // the previous product stays up meanwhile
+    catch (e) { setMode('start the plate engine', false); await sleep(2000); return; }
+    o.M = model(o, A.m, B.m); o.E = E; TR = o; trT = performance.now();
+    $('ops').innerHTML = `<span class="a">${num(a)}</span><span class="x">×</span><span class="b">${num(b)}</span>`; $('ops').className = ''; void $('ops').offsetWidth; $('ops').className = 'pop';
+    $('res').innerHTML = '<span class="eqs pop">=</span><span class="v"></span>'; $('res').className = ''; $('ex').style.opacity = 0; $('ex').innerHTML = '&nbsp;';
+    PLATE3D.click(1.3); setTimeout(() => PLATE3D.click(1.1), 260);           // the two clicks of this product
+    const Y = o.y[0] * 2 ** E, ex = a * b, pct = Math.abs(Y - ex) / Math.abs(ex) * 100;
+    await sleep(1050);                                                        // as the read-off lands, the answer lands
+    const vEl = $('res').querySelector('.v'); vEl.className = 'v pop'; const t1 = performance.now();
+    const cnt = () => { const k = Math.min(1, (performance.now() - t1) / 520); vEl.textContent = nice(Y * (1 - Math.pow(1 - k, 4))); if (k < 1) requestAnimationFrame(cnt); }; cnt();
+    $('ex').innerHTML = `exact <b>${nice(ex)}</b> · ${pct < 10 ? pct.toFixed(1) : pct.toFixed(0)}% off`; $('ex').style.opacity = 1;
+    await sleep(1500);
+  }
+  (async () => {
+    let list = PAIRS;
+    if (DRAFT) {                                       // draft: exactly the products that recorded run made (its numbers all agree)
+      replay = await (await fetch('replay/mul_replay.json')).json(); const seen = new Set();
+      list = replay.rounds.map(r => [r.pairs[0][0] * 8, r.pairs[0][1] * 4]).filter(([a, b]) => { const k = a + 'x' + b; if (seen.has(k)) return false; seen.add(k); return true; });
+    }
+    for (let k = 0; ; k = (k + 1) % list.length) await step(...list[k]);
+  })();
+  function loop(now) { requestAnimationFrame(loop); drawScope(now); }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

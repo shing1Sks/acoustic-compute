@@ -127,6 +127,41 @@ size of the plate's miss. Both layers run on the plate; the laptop applies the t
 
 <p align="center"><img src="media/digits.png" width="640"></p>
 
+## Outside software on the plate
+
+Two programs we did not write run with their multiply-adds on the plate.
+
+**Wolfenstein 3D (1992).** This is the open-source Intenseflow port with the shareware data, built with MSVC. The
+only change is in its renderer. Each frame it casts its rays once without drawing and records every wall hit. The
+plate computes the hits' distances, `z = dx·cos − dy·sin`, sampled at each wall face's ends and across it (about
+56 sums per frame). A straight line through 1/z of each face's samples fills in the columns between them, and the
+frame is drawn.
+
+| | laptop (Intel Core i7-1255U + Iris Xe) | DIY GPU (24 piezo discs + an aluminium plate) |
+|---|---|---|
+| frame rate, 640 × 400 | 60 fps | 2.7–3.7 fps (live, next to the laptop copy) |
+| frame rate, 960 × 600, alone | | 3.6–4.4 fps |
+| distance per plate sum | exact | median 7.2% off (90% within 32%: walls close and at a glancing angle are hardest) |
+
+The engine reaches these rates through the laptop's lower-latency audio path (`PLATE_OUT_API=WASAPI PLATE_LATENCY=low`),
+which cuts each round trip to about 0.12 s. The laptop copy can record every game tick (`WOLF_REC`). The DIY GPU copy
+then replays the same ticks (`WOLF_PLAY`), afterwards or live (`WOLF_FOLLOW`), so both run the same game side by side.
+
+**An ONNX Model Zoo network.** `mnist-8.onnx` is downloaded unchanged and run by `engine/plate_onnx.py`, which reads
+ONNX files without extra packages. Every convolution and matrix multiply goes to the plate.
+
+- One digit is about 0.5 million multiply-adds and about 3 minutes of clicks.
+- Measured on 10 digits (one of each, from scikit-learn's digit set scaled to 28×28): the plate's answer matched
+  onnxruntime's on **8 of 10**. It read a 1 as an 8 and a 7 as a 1 (onnxruntime got all 10 right). See
+  `paper/experiments/zoo_mnist_v3.json`.
+- What it took (measured): tiles of 8 inputs × 1 output; each tile scaled by its own powers of two (a shift, not a
+  multiply), so every tile fills the plate's range; flagged readings re-run, never used. An earlier version with
+  6×2 tiles and one scale per matrix got 6 of 10.
+- Keep other sound off the headphone output while it runs: the engine can take the output exclusively
+  (`PLATE_OUT_API=WASAPI`, `PLATE_EXCLUSIVE=1`), which stops other apps' sound from mixing into the plate.
+- There is a live view at `web/zoo.html`, served by `engine/zoo_live.py`. It shows each layer's feature maps fill in
+  as the plate computes them.
+
 ## Limits outside the plate
 
 - **Inputs and outputs.** One transmitter takes at most 48,000 values a second, and one receiver gives at most

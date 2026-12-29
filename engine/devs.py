@@ -10,5 +10,5 @@ def find(name, out, api):
     raise SystemExit('device not found: ' + name)
 
 
-OUT = find(os.environ.get('PLATE_OUT', 'Headphones (Realtek'), True, 'MME')
+OUT = find(os.environ.get('PLATE_OUT', 'Headphones (Realtek'), True, os.environ.get('PLATE_OUT_API', 'MME'))   # PLATE_OUT_API=WASAPI: much lower latency
 IN = find(os.environ.get('PLATE_IN', 'Mic in at front panel'), False, 'WDM')

@@ -11,3 +11,9 @@ sim/figs/
 engine/*.log
 # private review notes from the paper viewer
 paper/notes.json
+# the owner's private drafts and audit notes, and working backups of the paper
+paper/owner_draft*.json
+paper/notes_old_*.json
+paper/paper_*.tex
+paper/figures/_old/
+paper/viewer/*.bak
