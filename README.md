@@ -2,7 +2,9 @@
 
 A homemade GPU that computes with sound waves.
 
-**Paper:** [Acoustic Compute: A DIY GPU](paper/acoustic-compute.pdf) · **Film and live pages:** [compute.shing.in](https://compute.shing.in)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25772541.svg)](https://doi.org/10.5281/zenodo.25772541)
+
+**Paper:** [Acoustic Compute: Making a DIY GPU](https://doi.org/10.5281/zenodo.25772541) ([PDF in this repo](paper/acoustic-compute.pdf)) · **Film and live pages:** [compute.shing.in](https://compute.shing.in)
 
 This is a 30 × 30 cm aluminium sheet with 24 piezo discs glued to it. One disc is driven as a speaker from a
 laptop's headphone output, and another is read as an "ear" through the laptop's mic input. A Raspberry Pi Pico
