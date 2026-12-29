@@ -606,9 +606,12 @@ precision of a few bits, and every nonlinear step taken outside the medium.
 We think the future of energy-efficient compute will be increasingly physical. Matrix multiplication is the
 dominant workload of machine learning, and superposition performs it without switching. Light is the most
 promising medium for scaling this up, and photonic processors are already being evaluated in data
-centres~\cite{ahmed2025, qant2026}. The prototype in this paper is far from that scale. Its value is that it
-makes the idea concrete and inexpensive: anyone can see it work, and it already runs software that was never
-written for it.
+centres~\cite{ahmed2025, qant2026}. The prototype in this paper is far from that scale. What it adds is
+programmability: earlier acoustic computers performed a fixed transformation, or one trained for a single task,
+while here the same unmodified plate performs whichever operation is requested, chosen in software through the
+timing of its inputs, and already runs software that was never written for it. The gap between the few thousand
+operations it uses each second and the 16 million it physically performs marks how much further the same method
+can reach.
 
 The build guide, engine, firmware and all recorded runs are at \url{https://github.com/shing1Sks/acoustic-compute}, and
 the live pages and the film are at \url{https://compute.shing.in}.
