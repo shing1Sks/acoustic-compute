@@ -6,7 +6,7 @@
 \newcommand{\figph}[1]{\fbox{\parbox{0.9\linewidth}{\centering\itshape Figure to come: #1}}}
 
 \title{Acoustic Compute}
-\subtitle{A DIY GPU}
+\subtitle{Making a DIY GPU}
 \author{Shreyash Kumar Singh \\ \url{https://compute.shing.in}}
 \date{December 2026}
 
@@ -15,9 +15,11 @@
 
 \begin{abstract}
 Almost all computing today runs on transistors that perform bitwise operations. Physical computing takes a
-different route: it lets a physical process carry out the arithmetic directly. In this paper we explore the same
-principle in an acoustic medium. Our method uses wave mechanics in a 1\,mm aluminium sheet: the operation is
-programmed in software, through the timing of the input pulses, while the medium itself stays fixed. The
+different route: it lets a physical process carry out the arithmetic directly. Most physical computers built so far
+perform a fixed computation, and the programmable ones, such as photonic processors, are programmed by changing
+the medium. In this paper we explore the same principle in an acoustic medium and make it programmable without
+changing the medium: our method uses wave mechanics in a 1\,mm aluminium sheet, and any operation is chosen in
+software, through the timing of the input pulses. The
 prototype, 24 piezo discs on the sheet with a Raspberry Pi Pico and 74HC4066 analog switches, at a parts cost of
 about \$40, computes scalar products with a median error of about 1\% and performs up to 2,500 programmable
 multiply-add operations per second. We were also able to run unmodified outside software through a small client
@@ -30,8 +32,9 @@ physically take place in the plate, most of them not yet usable. We explore how 
 \section{Introduction}
 \label{sec:intro}
 
-With machine learning, the importance of GPUs keeps growing, and their primary operation, the multiply-add
-(a multiplication followed by an addition), is bound by how transistors work. A processor multiplies and adds
+With machine learning, the importance of GPUs keeps growing. What machine learning needs from them is the
+multiply-add (a multiplication followed by an addition), performed in parallel at enormous rates, and that
+operation is bound by how transistors work. A processor multiplies and adds
 by switching transistors: each bit of each operand passes through logic gates, so the time and energy of every
 operation grow with the number of switching events it takes.
 
@@ -47,8 +50,8 @@ This paper makes three contributions:
   \item an open, low-cost prototype that applies this method in an aluminium plate, with benchmarks for
   arithmetic, matrix-vector workloads and neural networks (Sections~\ref{sec:setup} and~\ref{sec:bench});
   \item a test on software the device was not written for: an unmodified network from the ONNX Model Zoo, a
-  small 3D game of our own and the original Wolfenstein 3D engine, run through a client library that turns
-  any matrix product into a schedule of pulses (B3, B10, B11).
+  Doom-style 3D game and Wolfenstein 3D, run through a client library that turns any matrix product into a
+  schedule of pulses (B3, B6, B7).
 \end{itemize}
 
 \section{Background}
@@ -79,8 +82,9 @@ Table~\ref{tab:compare} sets the two approaches side by side.
 
 \textbf{Digital.} In his 1937 thesis Shannon showed that networks of switches follow Boolean
 algebra~\cite{shannon1938}: switches in series form an AND, switches in parallel form an OR
-(Figure~\ref{fig:gates}). A single gate type, NAND (or NOR), is enough to build every logic function and
-therefore every arithmetic circuit. The transistor made the switch small and fast enough for large-scale
+(Figure~\ref{fig:gates}), and with NOT these three operations can express every logic function, and therefore
+every arithmetic circuit. In practice a single gate type, NAND (or NOR), is enough, since AND, OR and NOT can all be
+built from it. The transistor made the switch small and fast enough for large-scale
 integration~\cite{bardeen1948}, and a GPU performs each multiply-add by switching a large number of them.
 
 \begin{figure}
@@ -222,7 +226,12 @@ response values add up to $c$, timed so that both are read at the same instant:
   y(T) = x\,h(d_1) + x\,h(d_2) = x\,c,
   \label{eq:pair}
 \end{equation}
-where $h(d_1) + h(d_2) = c$. The plate adds the two responses like any others. The usable pairs give 8,256
+where $h(d_1) + h(d_2) = c$. For a single product $a \times b$, the number $a$ is the amplitude of both pulses
+and $b$ is carried by their timing: if the response is $0.5$ at 1.0\,ms and $0.25$ at 2.4\,ms, two pulses of
+amplitude $a$ sent 1.0 and 2.4\,ms before $T$ give $0.75\,a$ at $T$. Nothing else contributes to that reading:
+pulses sent longer ago than the response lasts have died away, the small remainder of the previous reading is
+cancelled (Section~\ref{sec:calib}), and pulses sent after $T$ have not started. The plate adds the two responses
+like any others. The usable pairs give 8,256
 different multipliers between $-1.75$ and $+1.97$, relative to the largest single value, spaced finely enough to
 serve any value in that range (Figure~\ref{fig:values}, B2).
 
@@ -279,7 +288,7 @@ quantisation), not random.
 
 \textbf{How many terms fit.} The echo values used lie 0.2--3\,ms after a pulse (134 samples), and pulses of
 one row are kept at least 5 samples apart, so one row can hold at most about 13 terms in principle; in practice,
-with weights matched closely, eight fit (B6). Throughput then follows
+with weights matched closely, eight fit (Section~\ref{sec:constraints}). Throughput then follows
 \begin{equation}
   R_{\text{usable}} = \frac{K}{\Delta t_{\text{row}}}, \qquad R_{\text{raw}} = f_{\text{read}} \cdot L,
   \label{eq:rates}
@@ -344,7 +353,7 @@ output (block floating point).
 \section{Benchmarks}
 \label{sec:bench}
 
-We define eleven benchmarks. All results are from one build and come from logged runs, which are included in
+We define eight benchmarks: six workloads and two properties of the plate. All results are from one build and come from logged runs, which are included in
 the repository with the code that produced them.
 
 \textbf{B1, scalar product.} Thirty products: the 8 and 9 times tables, $7 \times 8$, $12 \times 12$,
@@ -373,7 +382,7 @@ single value, with a largest gap of 0.0062 and a median gap of 0.00014 between $
 (Figure~\ref{fig:values}). The noise of one reading is about 0.018 of full scale, so resolution is set by
 noise, not by the spacing of the multipliers.
 
-\textbf{B3, matrix-vector workload.} A small first-person game uses the plate for its camera transform,
+\textbf{B3, a Doom-style 3D game.} A small first-person game of our own uses the plate for its camera transform,
 $x\cos\theta - z\sin\theta$ and $x\sin\theta + z\cos\theta$, for 20--40 sums per frame. The laptop handles
 the perspective division and drawing only. With one row per output (8\,ms apart) the plate serves 47 camera
 points per second and the game runs at 2--3 frames per second. With two readings per pulse train and points
@@ -392,8 +401,8 @@ the game ran at 11.1 frames per second for 75\,s: 833 frames, none flagged, a me
 
 \begin{figure*}
   \centering
-  \includegraphics[width=0.33\textwidth]{figures/bench-game.png}
-  \includegraphics[width=0.62\textwidth]{figures/screen-render.png}
+  \includegraphics[width=0.27\textwidth]{figures/bench-game.png}
+  \includegraphics[width=0.48\textwidth]{figures/screen-render.png}
   \caption{B3. Left: per-frame error of the camera transform in the recorded 75\,s run. Right: the game page
   live from the plate at 12.6 frames per second.}
   \label{fig:game}
@@ -406,102 +415,47 @@ The first pass matches the prediction from the measured impulse response with a 
 across the logged full runs. The words are recognisable but thin, because the plate radiates little below
 1.5\,kHz.
 
-\textbf{B5, stability.} No drift beyond run-to-run noise over 4.5 minutes; calibration is repeated every
-15 minutes.
-
-\textbf{B6, throughput.} Rows are read 8\,ms apart, about 107 rows per second, so throughput grows with
-the number of terms per row. We measured rows of 1 to 10 random terms (Figure~\ref{fig:terms}). The error of a
-reading stays near 0.03 of full scale from one term to eight: packing terms into a row costs almost nothing in
-accuracy. What limits it is room. Each term needs two pulses inside the 0.2--3\,ms echo window, kept 5 samples
-apart, and from nine terms on a row no longer fits. Seven-term rows give a measured 747 usable multiply-adds per
-second; the game's schedule above gives about 670 while running live.
-
-\begin{figure}
-  \centering
-  \includegraphics[width=1\linewidth]{figures/bench-terms.png}
-  \caption{B6. (a) Median miss of one reading against terms per row. (b) Usable multiply-adds per second.}
-  \label{fig:terms}
-\end{figure}
-
-\textbf{B7, compute distribution.} Figure~\ref{fig:split} counts, from the engine code, what each side does
-per task unit. The plate performs every multiply-add of the requested computation. The laptop's arithmetic
-inside the computation is limited to sign flips, averaging and one gain division per reading (B1), one gain
-division per row plus the search for each period's sync pulse (B3), and the $\tanh$ between passes (B4).
-Drawing the game's pixels is outside the computation and is shown separately. In B1 the laptop's averaging
-(about 40 operations) outnumbers the plate's 24 multiply-adds: that is the cost of precision through
-repetition. With single readings, as in B3, it falls to one division per row.
-
-\begin{figure*}
-  \centering
-  \includegraphics[width=0.85\textwidth]{figures/compute-split.png}
-  \caption{B7. Operations per task unit on the plate and on the laptop, counted from the engine code. B4
-  counts the full convolution through the plate in both passes ($\approx 4{,}750$ code values $\times$ 4
-  samples $\times$ 408 echo values $\times$ 3 repeats, plus the second pass).}
-  \label{fig:split}
-\end{figure*}
-
-\textbf{B8, how far it goes.} The game's schedule generalises: a pulse train with $K$ inputs, read at $R$
-instants 0.5\,ms apart, computes an $R \times K$ matrix times a vector, with blocks a few milliseconds apart and
-two or three signed pulses per weight. We swept $K$, $R$, the spacing and the pulses per weight, 47 schedules in
-all (Figure~\ref{fig:ladder}). At the accuracy of a single reading (median miss 0.028), $6 \times 2$ blocks 4\,ms
-apart give 2,494 chosen multiply-adds per second, 3.3 times the 747 of one reading per row. Accepting larger
-misses gives 3,325 ($8 \times 2$, miss 0.040), 4,156 ($10 \times 2$, 0.060) and at most 5,505 ($8 \times 4$,
-0.091). What limits it is pulses crowding each other in the few milliseconds of a block, the approximation
-of hitting $R$ weights with two or three pulses, and leftover ringing from the previous block.
-
-\begin{figure*}
-  \centering
-  \includegraphics[width=0.8\textwidth]{figures/capacity-ladder.png}
-  \caption{B8. Speed against accuracy for 47 block schedules ($K$ inputs $\times$ $R$ readings per pulse
-  train) and for one reading per row. The dashed line is the bound set by pulse placement in a 48\,kHz audio
-  stream.}
-  \label{fig:ladder}
-\end{figure*}
-
-\textbf{B9, inference.} A small client library compiles any matrix-vector product into $6 \times 2$ blocks
-(\texttt{plate\_infer.py}). With it, a neural network with 64 inputs, 16 hidden units ($\tanh$) and 10 outputs
+\textbf{B5, a digit-reading network.} A small client library compiles any matrix-vector product into blocks
+of pulses (\texttt{plate\_infer.py}). With it, a network with 64 inputs, 16 hidden units ($\tanh$) and 10 outputs
 reads $8 \times 8$ handwritten digits, both layers on the plate. Trained on the laptop with noise the size of the
-plate's miss, it reads 96.0\% of 150 unseen test digits correctly on the plate, against 99.3\% for the same
-network computed exactly. One digit is about 1,170 multiply-adds in 0.43\,s of pulses; the laptop adds the tiles'
-partial sums (about 177 additions), applies 26 $\tanh$ and scales by powers of two.
+plate's miss, it reads 96.0\% of 150 unseen test digits correctly, against 99.3\% for the same network computed
+exactly; one digit is about 1,170 multiply-adds in 0.43\,s of pulses.
 
-
-\textbf{B10, an unmodified model.} \texttt{mnist-8} is a published handwritten-digit network from the ONNX
+\textbf{B6, an unmodified model.} \texttt{mnist-8} is a published handwritten-digit network from the ONNX
 Model Zoo: two convolution layers and a dense layer, 5,994 learned numbers, 786,560 multiply-adds per digit. A
 small reader loads the \texttt{.onnx} file as published and sends every convolution and matrix product through
-the client library of B9; the laptop does the additions of partial sums, the ReLU and max-pooling between layers,
+the client library of B5; the laptop does the additions of partial sums, the ReLU and max-pooling between layers,
 and the power-of-two scaling, which is chosen per tile of eight inputs because the model's values span a wide
 range. Patches whose inputs are all zero are skipped, so about 553,000 multiply-adds per digit reach the plate.
 A block whose reading looks wrong is played again, then after a recalibration, and the run stops rather than use
 it. Over ten test digits, one of each, the plate's answer equals onnxruntime's on 8; the two misses read 1 as 8
 and 7 as 1. The plate's ten output scores correlate with onnxruntime's at 0.85--0.99. One digit takes about
-3.6 minutes of pulses, a sustained 2,555 multiply-adds per second (Figure~\ref{fig:zoo}).
+3.6 minutes of pulses, a sustained 2,555 multiply-adds per second (Figure~\ref{fig:zoowolf}, left).
 
-\begin{figure}
-  \centering
-  \includegraphics[width=1\linewidth]{figures/screen-zoo.png}
-  \caption{B10. The live Model Zoo page: the input, the two convolution layers as the plate fills them in, the
-  ten scores, and the plate's answer next to the laptop's.}
-  \label{fig:zoo}
-\end{figure}
 
-\textbf{B11, a game engine.} Wolfenstein 3D (1992, from its open-source release, run with the shareware data)
+\textbf{B7, Wolfenstein 3D.} Wolfenstein 3D (1992, from its open-source release, run with the shareware data)
 casts a ray per screen column to find the distance to the nearest wall. In plate mode the engine samples about
 36 of those distances per frame, at the ends of each visible wall face and across it, as camera transforms on the
 plate (B3), and fits each face's $1/z$ as a straight line, which is exact for a flat wall in perspective. The
 laptop copy and the plate copy run side by side from the same recorded inputs, tick by tick, so they show the same
 game. The laptop draws 60 frames per second; the plate copy draws 3.5, with frame errors of about 3--5\% on its
-36 sums, as shown for each frame during the recorded run (Figure~\ref{fig:wolf}); a logged error distribution
+36 sums, as shown for each frame during the recorded run (Figure~\ref{fig:zoowolf}, right); a logged error distribution
 over a full run is not yet available.
+
 
 \begin{figure*}
   \centering
-  \includegraphics[width=0.85\textwidth]{figures/screen-wolf.png}
-  \caption{B11. Wolfenstein 3D, the same game from the same inputs: walls from the laptop (left, 60 frames per
-  second) and from distances computed on the plate (right, 3.5 frames per second, about 36 sums per frame). The
-  right copy shows the frame it last finished, so it lags the left.}
-  \label{fig:wolf}
+  \includegraphics[width=0.49\textwidth]{figures/screen-zoo.png}
+  \includegraphics[width=0.49\textwidth]{figures/screen-wolf.png}
+  \caption{Software not written for the plate. Left, B6: the ONNX Model Zoo network on the live page, its two
+  convolution layers filled in by the plate, and the plate's answer next to the laptop's. Right, B7: Wolfenstein 3D
+  from the same inputs, walls from the laptop (60 frames per second) and from distances computed on the plate
+  (3.5 frames per second, about 36 sums per frame).}
+  \label{fig:zoowolf}
 \end{figure*}
+
+\textbf{B8, stability.} No drift beyond run-to-run noise over 4.5 minutes; calibration is repeated every
+15 minutes.
 
 \begin{table}
   \caption{Summary of the benchmarks.}
@@ -513,15 +467,12 @@ over a full run is not yet available.
     \midrule
     B1 scalar product & median 0.78\% (24 readings), $\approx$1.1\% (12) \\
     B2 multipliers & 8,256, $-1.75$ to $+1.97$ \\
-    B3 matrix-vector & 11.1 fps, median 7.2\% \\
+    B3 Doom-style 3D game & 11.1 fps, median 7.2\% \\
     B4 two-layer network & pass 1 match 0.91--0.98 \\
-    B5 stability & no drift in 4.5 min \\
-    B6 throughput & 747 measured (7 terms) \\
-    B7 compute split & all multiply-adds on the plate \\
-    B8 capacity & 2,494 at miss 0.028; up to 5,505 \\
-    B9 inference (digits) & 96.0\% (laptop 99.3\%) \\
-    B10 ONNX Model Zoo \texttt{mnist-8} & 8/10 equal to onnxruntime \\
-    B11 Wolfenstein 3D & 3.5 fps (laptop 60) \\
+    B5 digit-reading network & 96.0\% (laptop 99.3\%) \\
+    B6 ONNX Model Zoo \texttt{mnist-8} & 8/10 equal to onnxruntime \\
+    B7 Wolfenstein 3D & 3.5 fps (laptop 60) \\
+    B8 stability & no drift in 4.5 min \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -534,7 +485,7 @@ over a full run is not yet available.
 A few thousand multiply-adds per second is very low; a phone performs billions. But it is far below what the
 plate physically does. Every audio sample the receiver records is a sum over about 400 echo values, so at
 20,000 useful readings per second one receiver sees about 8 million multiply-adds per second, and two
-receivers about 16 million (Figure~\ref{fig:throughput}). It helps to separate three levels:
+receivers about 16 million. It helps to separate three levels:
 
 \begin{itemize}
   \item \textbf{Raw:} every echo times every input, which physically happens: about 8 million per second per
@@ -543,20 +494,44 @@ receivers about 16 million (Figure~\ref{fig:throughput}). It helps to separate t
   placement of a pulse in the audio stream. At 48,000 samples per second with pulses kept 5 samples apart,
   this bounds chosen weights to the order of 10,000 per second per transmitter.
   \item \textbf{Used:} 747 per second with one reading per row, 2,494 with several readings per pulse train at
-  the same accuracy, and up to 5,505 at lower accuracy (B8). The Model Zoo network sustained 2,555 per second
-  over minutes (B10).
+  the same accuracy, and up to 5,505 at lower accuracy (below). The Model Zoo network sustained 2,555 per second
+  over minutes (B6).
 \end{itemize}
+
+\textbf{Terms per row.} Rows are read 8\,ms apart, about 107 rows per second, so throughput grows with
+the number of terms per row. We measured rows of 1 to 10 random terms (Figure~\ref{fig:terms}). The error of a
+reading stays near 0.03 of full scale from one term to eight: packing terms into a row costs almost nothing in
+accuracy. What limits it is room. Each term needs two pulses inside the 0.2--3\,ms echo window, kept 5 samples
+apart, and from nine terms on a row no longer fits. Seven-term rows give a measured 747 usable multiply-adds per
+second; the game's schedule (B3) gives about 670 while running live.
+
+\begin{figure}
+  \centering
+  \includegraphics[width=1\linewidth]{figures/bench-terms.png}
+  \caption{(a) Median miss of one reading against terms per row. (b) Usable multiply-adds per second.}
+  \label{fig:terms}
+\end{figure}
+
+\textbf{Block schedules.} The game's schedule generalises: a pulse train with $K$ inputs, read at $R$
+instants 0.5\,ms apart, computes an $R \times K$ matrix times a vector, with blocks a few milliseconds apart and
+two or three signed pulses per weight. We swept $K$, $R$, the spacing and the pulses per weight, 47 schedules in
+all (Figure~\ref{fig:ladder}). At the accuracy of a single reading (median miss 0.028), $6 \times 2$ blocks 4\,ms
+apart give 2,494 chosen multiply-adds per second, 3.3 times the 747 of one reading per row. Accepting larger
+misses gives 3,325 ($8 \times 2$, miss 0.040), 4,156 ($10 \times 2$, 0.060) and at most 5,505 ($8 \times 4$,
+0.091). What limits it is pulses crowding each other in the few milliseconds of a block, the approximation
+of hitting $R$ weights with two or three pulses, and leftover ringing from the previous block.
 
 \begin{figure*}
   \centering
-  \includegraphics[width=0.8\textwidth]{figures/throughput.png}
-  \caption{Usable and raw throughput on a log scale. Blue bars are measured with chosen weights; the room
-  echo uses a fixed matrix; the raw rate counts every echo the plate physically sums.}
-  \label{fig:throughput}
+  \includegraphics[width=0.8\textwidth]{figures/capacity-ladder.png}
+  \caption{Speed against accuracy for 47 block schedules ($K$ inputs $\times$ $R$ readings per pulse
+  train) and for one reading per row. The dashed line is the bound set by pulse placement in a 48\,kHz audio
+  stream.}
+  \label{fig:ladder}
 \end{figure*}
 
 The step from used to controllable is about reading more instants per pulse train. Two readings per train
-gave the game a 3.7 times higher point rate (B3), and the block schedules of B8 reach more than half of the
+gave the game a 3.7 times higher point rate (B3), and the block schedules above reach more than half of the
 bound. Stated generally: we want readings at instants
 $T_1, \dots, T_M$, each equal to a chosen row $\mathbf{w}_j^\top \mathbf{v}$. With pulse amplitudes
 $\mathbf{x} = E\mathbf{v}$, the readings are $H_T E \mathbf{v}$, so we need $H_T E \approx W$ with $E$ sparse;
@@ -570,12 +545,23 @@ weights. Using the plate's full matrix as a fixed layer and training a network a
 did in our first attempt (a digit classifier at 95.6\%, against 97.6\% on raw pixels), counts every raw multiply-add as used, at the price of exact, chosen arithmetic. We have not yet measured this on
 the plate.
 
+\subsection{Load on the laptop}
+
+Driving the plate should not make the laptop work harder than computing the same thing itself would. Counted from
+the engine code, the laptop's arithmetic inside a computation is small: sign flips, averaging and one division per
+reading for a product (about 40 operations against the plate's 24 multiply-adds), one division per row and the
+search for each period's sync pulse for a game frame (about 228 simple operations against the plate's 128
+multiply-adds), and the $\tanh$ between passes of a network. At this size that is about twice the operations the
+plate takes off its hands, so the plate does not yet save the laptop work, but it adds no meaningful load either:
+drawing one game frame alone costs about 23,000 operations. The search for each multiplier's pair is a lookup in a
+sorted table of 8,256 values, done once per weight and cached.
+
 \subsection{Nonlinearity}
 
 The plate only adds: a linear medium keeps superposition, so it cannot apply an activation such as a ReLU,
 whose output for $-y$ is not the negative of its output for $y$. The activation acts on the sum the plate has
 just formed, whose sign is known only once it has been read. In our runs the laptop applies it between layers:
-a $\tanh$ in B4 and B9, and the ReLUs of the Model Zoo network in B10, one comparison per output.
+a $\tanh$ in B4 and B5, and the ReLUs of the Model Zoo network in B6, one comparison per output.
 
 The simplest activations need very little outside the plate. A ReLU is a rectifier on the receiver line, and
 a leaky ReLU is the same rectifier with a resistor beside it that passes a small fraction of the negative side.
@@ -587,26 +573,17 @@ pulse with its value, at a chosen time. Through the laptop's audio jack that mea
 input and returning through the headphone output, and for deep networks this hop would dominate. A sample-and-hold
 after the rectifier, a capacitor and one more of the analog switches already on the board, opened by the Pico at
 the reading instant and feeding a second transmitter disc, would carry each activation to the next layer without
-the laptop. Media with a built-in nonlinearity would remove the hop altogether.
+the laptop. The same round trip limits today's photonic processors, which perform the linear operations in light
+and the activations in electronics between passes~\cite{ahmed2025}. Media with a built-in nonlinearity would
+remove the hop altogether.
 
 \subsection{Precision}
 
-The error of a single reading is about 0.03 of full scale, independent of the number of terms (B6). Averaging
+The error of a single reading is about 0.03 of full scale, independent of the number of terms (Section~\ref{sec:constraints}). Averaging
 and the pair table bring scalar products to a median of 0.8\% (B1), about seven bits. Small products remain
 the weak case, because the error is absolute: a product that uses a third of the range comes out three times
 worse in relative terms, which is why scaling into the table's full range helps. Better converters than a
 laptop's audio path would lower the floor further.
-
-\subsection{Energy}
-
-We have not measured energy yet; here is an estimate with its assumptions. A 35\,mm piezo disc is about
-20\,nF, and a laptop headphone output at full volume swings about 1\,V. Each pulse then costs on the order of
-10\,nJ to drive. The game's schedule sends about 1,000 pulses per second, about 10\,$\mu$W of drive, which is
-about 15\,nJ per usable multiply-add but only about 1\,pJ per raw multiply-add, roughly what a modern GPU
-spends per multiply-add. The laptop, its audio path and the Pico around the plate draw watts, so per usable
-multiply-add the system as a whole is many orders of magnitude worse than a GPU. The medium's own share is
-nearly free; the electronics are the cost. Measuring the drive voltage at the disc and the system's power with and
-without the engine running would replace this estimate.
 
 \subsection{Other media}
 
@@ -630,10 +607,10 @@ We think the future of energy-efficient compute will be increasingly physical. M
 dominant workload of machine learning, and superposition performs it without switching. Light is the most
 promising medium for scaling this up, and photonic processors are already being evaluated in data
 centres~\cite{ahmed2025, qant2026}. The prototype in this paper is far from that scale. Its value is that it
-makes the idea concrete and inexpensive: anyone can rebuild it, and it already runs software that was never
+makes the idea concrete and inexpensive: anyone can see it work, and it already runs software that was never
 written for it.
 
-The build guide, engine, firmware and all recorded runs are at \url{https://github.com/shing1Sks/diy-gpu}, and
+The build guide, engine, firmware and all recorded runs are at \url{https://github.com/shing1Sks/acoustic-compute}, and
 the live pages and the film are at \url{https://compute.shing.in}.
 
 \begin{thebibliography}{99}
