@@ -1,8 +1,8 @@
-# DIY GPU
+# Acoustic Compute (DIY GPU)
 
 A homemade GPU that computes with sound waves.
 
-Part of *Compute is everywhere* · [compute.shing.in](https://compute.shing.in)
+**Paper:** [Acoustic Compute: A DIY GPU](paper/acoustic-compute.pdf) · **Film and live pages:** [compute.shing.in](https://compute.shing.in)
 
 This is a 30 × 30 cm aluminium sheet with 24 piezo discs glued to it. One disc is driven as a speaker from a
 laptop's headphone output, and another is read as an "ear" through the laptop's mic input. A Raspberry Pi Pico
@@ -10,7 +10,10 @@ flips 74HC4066 analog switches that choose which discs are in the circuit. The l
 echoes ring through the metal, and the ear is read at one exact instant. That one reading is a weighted sum,
 added up by the plate. With it the plate multiplies two numbers (median error 0.78%, all within 2%), does
 matrix-vector products at up to about 2,500 chosen multiply-adds a second, runs the camera maths of a small
-Doom-like game at 11 frames a second, and speaks the digits one to ten through a two-pass network. It is slow
+Doom-like game at 11 frames a second, and speaks the digits one to ten through a two-pass network. It also runs
+software that was not written for it: the unmodified `mnist-8` network from the ONNX Model Zoo
+(`engine/plate_onnx.py`) agrees with onnxruntime on 8 of 10 test digits, and Wolfenstein 3D (1992) draws its walls
+from distances computed on the plate at 3.5 frames a second. It is slow
 next to a real GPU, but the sums really happen in the metal. Everything below was measured on one build; how
 far it can go is in [docs/CAPACITY.md](docs/CAPACITY.md).
 
