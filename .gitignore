@@ -17,3 +17,5 @@ paper/notes_old_*.json
 paper/paper_*.tex
 paper/figures/_old/
 paper/viewer/*.bak
+# internal planning notes for the paper
+docs/paper-plan.md
